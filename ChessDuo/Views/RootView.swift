@@ -9,6 +9,7 @@ struct RootView: View {
     @State private var showOnboarding = false
     @State private var onlineLobbyPresented = false
     @State private var lobbyPrefillCode: String?
+    @State private var debugSignIn = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -50,6 +51,9 @@ struct RootView: View {
             }
             .environmentObject(settings)
         }
+        .sheet(isPresented: $debugSignIn) {
+            SignInSheet().environmentObject(AccountStore.shared).environmentObject(settings)
+        }
         .sheet(isPresented: $showOnboarding) {
             OnboardingView { showOnboarding = false }
                 .interactiveDismissDisabled()
@@ -80,10 +84,13 @@ struct RootView: View {
                     settings.prefers3D = false
                     let s = GameSession(kind: .computer(.club, human: .white), whiteName: "Mike", blackName: "Computer · Club", timeControl: TimeControl(minutes: 30, increment: 0))
                     s.use3D = false
+                    // Space-separated SAN, e.g. for App Store screenshots of a game in progress.
+                    for san in (ProcessInfo.processInfo.environment["CHESSDUO_MOVES"] ?? "").split(separator: " ") { s.debugPlay(san: String(san)) }
                     activeLocal = s
                 case "computer3d":
                     let s = GameSession(kind: .computer(.club, human: .white), whiteName: "Mike", blackName: "Computer · Club", timeControl: .none)
                     s.use3D = true
+                    for san in (ProcessInfo.processInfo.environment["CHESSDUO_MOVES"] ?? "").split(separator: " ") { s.debugPlay(san: String(san)) }
                     activeLocal = s
                 case "local":
                     settings.prefers3D = false
@@ -99,6 +106,7 @@ struct RootView: View {
                 case "computerSetup": path.append(HomeRoute.computerSetup)
                 case "lobby": onlineLobbyPresented = true
                 case "onboarding": showOnboarding = true
+                case "signin": debugSignIn = true
                 default: break
                 }
                 return

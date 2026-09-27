@@ -39,25 +39,26 @@ enum PieceKind: Int, Codable, CaseIterable, Hashable {
         }
     }
 
+    // U+FE0E asks for the text glyph. Without it ♟ renders as the black emoji pawn and ignores the tint.
     var unicodeWhite: String {
         switch self {
-        case .pawn: return "♙"
-        case .knight: return "♘"
-        case .bishop: return "♗"
-        case .rook: return "♖"
-        case .queen: return "♕"
-        case .king: return "♔"
+        case .pawn: return "♙\u{FE0E}"
+        case .knight: return "♘\u{FE0E}"
+        case .bishop: return "♗\u{FE0E}"
+        case .rook: return "♖\u{FE0E}"
+        case .queen: return "♕\u{FE0E}"
+        case .king: return "♔\u{FE0E}"
         }
     }
 
     var unicodeBlack: String {
         switch self {
-        case .pawn: return "♟"
-        case .knight: return "♞"
-        case .bishop: return "♝"
-        case .rook: return "♜"
-        case .queen: return "♛"
-        case .king: return "♚"
+        case .pawn: return "♟\u{FE0E}"
+        case .knight: return "♞\u{FE0E}"
+        case .bishop: return "♝\u{FE0E}"
+        case .rook: return "♜\u{FE0E}"
+        case .queen: return "♛\u{FE0E}"
+        case .king: return "♚\u{FE0E}"
         }
     }
 
