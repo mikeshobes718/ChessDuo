@@ -3,7 +3,7 @@ import { Chess } from "npm:chess.js@1.4.0";
 const APP_API_VERSION = "2.8.0";
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-const openRouterKey = Deno.env.get("OPENROUTER_API_KEY") ?? "";
+const openRouterKey = Deno.env.get("OPENROUTER_API_KEY_CHESSDUO") || Deno.env.get("OPENROUTER_API_KEY") || "";
 const openAIKey = Deno.env.get("OPENAI_API_KEY") ?? "";
 const apnsKey = Deno.env.get("APNS_KEY") ?? "";
 const apnsKeyId = Deno.env.get("APNS_KEY_ID") ?? "";
@@ -1371,13 +1371,15 @@ async function askAI(messages: Array<{ role: string; content: string }>) {
       name: "OpenRouter",
       url: "https://openrouter.ai/api/v1/chat/completions",
       key: openRouterKey,
-      model: Deno.env.get("OPENROUTER_MODEL") ?? "openai/gpt-5.6-luna",
+      model: Deno.env.get("OPENROUTER_MODEL") ?? "anthropic/claude-haiku-5.5",
+      headers: { "HTTP-Referer": "https://github.com/mikeshobes718/ChessDuo", "X-Title": "ChessDuo" } as Record<string, string>,
     },
     {
       name: "OpenAI",
       url: "https://api.openai.com/v1/chat/completions",
       key: openAIKey,
       model: Deno.env.get("OPENAI_MODEL") ?? "gpt-5.4-mini",
+      headers: {} as Record<string, string>,
     },
   ];
   for (const provider of providers) {
@@ -1388,6 +1390,7 @@ async function askAI(messages: Array<{ role: string; content: string }>) {
         headers: {
           Authorization: `Bearer ${provider.key}`,
           "Content-Type": "application/json",
+          ...provider.headers,
         },
         body: JSON.stringify({
           model: provider.model,
@@ -2131,7 +2134,7 @@ async function version() {
     apiVersion: APP_API_VERSION,
     minClientVersion: "2.0.0",
     models: {
-      openRouter: Deno.env.get("OPENROUTER_MODEL") ?? "openai/gpt-5.6-luna",
+      openRouter: Deno.env.get("OPENROUTER_MODEL") ?? "anthropic/claude-haiku-5.5",
       openAI: Deno.env.get("OPENAI_MODEL") ?? "gpt-5.4-mini",
     },
   };

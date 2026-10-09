@@ -130,7 +130,8 @@ function fallbackCoaching(kind, move, legalMoves) {
 
 async function coachingText({ kind, fen, color, move, legalMoves }) {
   const fallback = fallbackCoaching(kind, move, legalMoves);
-  if (!process.env.OPENROUTER_API_KEY) return fallback;
+  const openRouterKey = process.env.OPENROUTER_API_KEY_CHESSDUO || process.env.OPENROUTER_API_KEY;
+  if (!openRouterKey) return fallback;
 
   const instruction =
     kind === "hint"
@@ -140,11 +141,13 @@ async function coachingText({ kind, fen, color, move, legalMoves }) {
     const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
+        Authorization: `Bearer ${openRouterKey}`,
         "Content-Type": "application/json",
+        "HTTP-Referer": "https://github.com/mikeshobes718/ChessDuo",
+        "X-Title": "ChessDuo",
       },
       body: JSON.stringify({
-        model: process.env.OPENROUTER_MODEL || "openai/gpt-4o-mini",
+        model: process.env.OPENROUTER_MODEL || "anthropic/claude-haiku-5.5",
         temperature: 0.3,
         max_tokens: 80,
         messages: [
