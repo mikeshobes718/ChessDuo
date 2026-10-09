@@ -137,6 +137,7 @@ async function coachingText({ kind, fen, color, move, legalMoves }) {
     kind === "hint"
       ? "Give one helpful hint without overexplaining. You may name one legal move."
       : `The player just made ${move.san}. Give one encouraging lesson about that move or the new position.`;
+  const openRouterModel = process.env.OPENROUTER_MODEL || "anthropic/claude-haiku-5.5";
   try {
     const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
@@ -147,9 +148,11 @@ async function coachingText({ kind, fen, color, move, legalMoves }) {
         "X-Title": "ChessDuo",
       },
       body: JSON.stringify({
-        model: process.env.OPENROUTER_MODEL || "anthropic/claude-haiku-5.5",
+        model: openRouterModel,
         temperature: 0.3,
         max_tokens: 80,
+        // A one or two sentence coach line needs no hidden reasoning on Haiku 5.5.
+        ...(openRouterModel === "anthropic/claude-haiku-5.5" ? { reasoning: { enabled: false } } : {}),
         messages: [
           {
             role: "system",

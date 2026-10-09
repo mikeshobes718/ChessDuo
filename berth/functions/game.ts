@@ -1415,6 +1415,7 @@ async function askAI(messages: Array<{ role: string; content: string }>) {
       key: openRouterKey,
       model: Deno.env.get("OPENROUTER_MODEL") ?? "anthropic/claude-haiku-5.5",
       headers: { "HTTP-Referer": "https://github.com/mikeshobes718/ChessDuo", "X-Title": "ChessDuo" } as Record<string, string>,
+      extra: {} as Record<string, unknown>,
     },
     {
       name: "OpenAI",
@@ -1422,8 +1423,11 @@ async function askAI(messages: Array<{ role: string; content: string }>) {
       key: openAIKey,
       model: Deno.env.get("OPENAI_MODEL") ?? "gpt-5.4-mini",
       headers: {} as Record<string, string>,
+      extra: {} as Record<string, unknown>,
     },
   ];
+  // A one or two sentence coach line needs no hidden reasoning on Haiku 5.5.
+  if (providers[0].model === "anthropic/claude-haiku-5.5") providers[0].extra = { reasoning: { enabled: false } };
   for (const provider of providers) {
     if (!provider.key) continue;
     try {
@@ -1439,6 +1443,7 @@ async function askAI(messages: Array<{ role: string; content: string }>) {
           temperature: 0.3,
           max_tokens: 160,
           messages,
+          ...provider.extra,
         }),
         signal: AbortSignal.timeout(10000),
       });
