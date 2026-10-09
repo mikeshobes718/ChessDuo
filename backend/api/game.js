@@ -128,6 +128,11 @@ function fallbackCoaching(kind, move, legalMoves) {
   return `You played ${move.san}. Now check your opponent's threats before planning your next move.`;
 }
 
+/** Haiku 5.5 takes no sampling parameters (OpenRouter lists none for it and the Anthropic API refuses a non-default temperature). */
+function isHaiku55(model) {
+  return model === "anthropic/claude-haiku-5.5";
+}
+
 async function coachingText({ kind, fen, color, move, legalMoves }) {
   const fallback = fallbackCoaching(kind, move, legalMoves);
   const openRouterKey = process.env.OPENROUTER_API_KEY_CHESSDUO || process.env.OPENROUTER_API_KEY;
@@ -149,10 +154,10 @@ async function coachingText({ kind, fen, color, move, legalMoves }) {
       },
       body: JSON.stringify({
         model: openRouterModel,
-        temperature: 0.3,
+        ...(isHaiku55(openRouterModel) ? {} : { temperature: 0.3 }),
         max_tokens: 80,
         // A one or two sentence coach line needs no hidden reasoning on Haiku 5.5.
-        ...(openRouterModel === "anthropic/claude-haiku-5.5" ? { reasoning: { enabled: false } } : {}),
+        ...(isHaiku55(openRouterModel) ? { reasoning: { enabled: false } } : {}),
         messages: [
           {
             role: "system",

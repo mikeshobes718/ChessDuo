@@ -1365,6 +1365,11 @@ function name(value: unknown) {
   return result;
 }
 
+/** Haiku 5.5 takes no sampling parameters (OpenRouter lists none for it and the Anthropic API refuses a non-default temperature). */
+function isHaiku55(model: string): boolean {
+  return model === "anthropic/claude-haiku-5.5";
+}
+
 async function askAI(messages: Array<{ role: string; content: string }>) {
   const providers = [
     {
@@ -1385,7 +1390,7 @@ async function askAI(messages: Array<{ role: string; content: string }>) {
     },
   ];
   // A one or two sentence coach line needs no hidden reasoning on Haiku 5.5.
-  if (providers[0].model === "anthropic/claude-haiku-5.5") providers[0].extra = { reasoning: { enabled: false } };
+  if (isHaiku55(providers[0].model)) providers[0].extra = { reasoning: { enabled: false } };
   for (const provider of providers) {
     if (!provider.key) continue;
     try {
@@ -1398,7 +1403,7 @@ async function askAI(messages: Array<{ role: string; content: string }>) {
         },
         body: JSON.stringify({
           model: provider.model,
-          temperature: 0.3,
+          ...(isHaiku55(provider.model) ? {} : { temperature: 0.3 }),
           max_tokens: 160,
           messages,
           ...provider.extra,
