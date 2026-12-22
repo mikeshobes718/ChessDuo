@@ -512,7 +512,13 @@ enum L10n {
         "account.sessions.unknownDevice": "Unknown device",
         "home.backup.title": "Back up your progress",
         "home.backup.sub": "Sign in to keep your games, stats and settings safe.",
-        "home.backup.action": "Sign in"
+        "home.backup.action": "Sign in",
+
+        // 2.3 account
+        "account.signOutEverywhere.failed": "Couldn’t confirm sign-out everywhere",
+        "account.signOutEverywhere.warning": "Other devices may still be signed in. Check your connection and try again, or sign out only on this phone.",
+        "account.signOutEverywhere.retry": "Retry",
+        "account.signOut.localOnly": "Sign out only on this phone",
     ]
 
     static let pt: [String: String] = [
@@ -974,7 +980,13 @@ enum L10n {
         "account.sessions.unknownDevice": "Aparelho desconhecido",
         "home.backup.title": "Faça backup do seu progresso",
         "home.backup.sub": "Entre para guardar suas partidas, estatísticas e ajustes.",
-        "home.backup.action": "Entrar"
+        "home.backup.action": "Entrar",
+
+        // 2.3 account
+        "account.signOutEverywhere.failed": "Não foi possível confirmar a saída em todos os aparelhos",
+        "account.signOutEverywhere.warning": "Sua conta pode continuar conectada em outros aparelhos. Verifique a conexão e tente de novo ou saia só neste celular.",
+        "account.signOutEverywhere.retry": "Tentar de novo",
+        "account.signOut.localOnly": "Sair só neste celular",
     ]
 
     static let es: [String: String] = [
@@ -1436,7 +1448,13 @@ enum L10n {
         "account.sessions.unknownDevice": "Dispositivo desconocido",
         "home.backup.title": "Guarda tu progreso",
         "home.backup.sub": "Inicia sesión para mantener a salvo tus partidas, estadísticas y ajustes.",
-        "home.backup.action": "Iniciar sesión"
+        "home.backup.action": "Iniciar sesión",
+
+        // 2.3 account
+        "account.signOutEverywhere.failed": "No se pudo confirmar el cierre de sesión en todos los dispositivos",
+        "account.signOutEverywhere.warning": "La sesión podría seguir abierta en otros dispositivos. Comprueba la conexión y vuelve a intentarlo o cierra sesión solo en este teléfono.",
+        "account.signOutEverywhere.retry": "Reintentar",
+        "account.signOut.localOnly": "Cerrar sesión solo en este teléfono",
     ]
 
     static func pieceName(_ kind: PieceKind) -> String {

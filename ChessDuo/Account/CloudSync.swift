@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import UIKit
+import CryptoKit
 
 extension Date {
     /// Whole seconds, so a timestamp survives the ISO 8601 round trip through files and the backup unchanged.
@@ -113,12 +114,20 @@ final class CloudSync: ObservableObject {
         var value: T?
     }
 
+    /// 2.2 reads updatedAt and value and ignores the additional ledger.
+    private struct StatsProfile: Codable {
+        var updatedAt: Date
+        var value: PlayerStats
+        var ledger: OutcomeLedger?
+    }
+
     static let activeRoomStampKey = "sync.activeRoomUpdatedAt"
     static let recentRoomsKey = "online.recentCodes"
 
     private let api = BerthAuthAPI()
     private var state: State?
     private var debounce: Task<Void, Never>?
+    private var activeSync: Task<Void, Never>?
     private var pending = false
     private var suggestedName: String?
     private var settingsSnapshot: SyncedSettings?
@@ -142,6 +151,13 @@ final class CloudSync: ObservableObject {
 
     /// Call once at launch. Stamps the settings blob whenever a synced preference actually changes.
     func start() {
+        let userID = AccountStore.shared.userID
+        if state?.userID != userID {
+            state = nil
+            lastSynced = nil
+        }
+        HistoryStore.shared.switchOwner(to: userID)
+        prepareRoom(for: userID)
         settingsSnapshot = AppSettings.shared.synced
         settingsWatcher = AppSettings.shared.objectWillChange
             .debounce(for: .milliseconds(600), scheduler: RunLoop.main)
@@ -162,8 +178,67 @@ final class CloudSync: ObservableObject {
 
     func localChange() { syncSoon(delay: 4) }
 
+    private static let roomOwnerKey = "sync.activeRoomOwner"
+    private static let unverifiedSeat = "unverified"
+
+    /// Pin a credential to its first owner, independent of room code, color and later saves
+    /// by an old session. Do not keep a second copy of the token.
+    private func seatKey(_ info: OnlineSessionInfo) -> String {
+        let digest = SHA256.hash(data: Data(info.playerToken.utf8))
+        return "sync.seat." + Data(digest).base64EncodedString()
+    }
+
+    private func bindRoom(_ info: OnlineSessionInfo?, to owner: String, at date: Date) -> Bool {
+        let defaults = UserDefaults.standard
+        if let info, info.role != .spectator {
+            let key = seatKey(info)
+            if let previous = defaults.string(forKey: key), !previous.isEmpty, previous != owner { return false }
+            defaults.set(owner, forKey: key)
+        }
+        defaults.set(owner, forKey: Self.roomOwnerKey)
+        defaults.set(date, forKey: Self.activeRoomStampKey)
+        return true
+    }
+
+    private func prepareRoom(for userID: String?, signingIn: Bool = false) {
+        let defaults = UserDefaults.standard
+        let owner = defaults.string(forKey: Self.roomOwnerKey)
+        let info = OnlineSession.loadSaved()
+        // A 2.2 seat has no trustworthy owner. Leave it playable locally until sign-out,
+        // but only a matching authenticated pull can make it eligible for backup.
+        if owner == nil {
+            defaults.removeObject(forKey: Self.activeRoomStampKey)
+            if let info, info.role != .spectator, defaults.string(forKey: seatKey(info)) == nil {
+                defaults.set(Self.unverifiedSeat, forKey: seatKey(info))
+            }
+            if signingIn && info != nil { detachRoom() }
+            return
+        }
+        if owner == "", let userID, let info,
+           bindRoom(info, to: userID, at: .syncNow) { return }
+        if owner != (userID ?? "") { detachRoom() }
+    }
+
+    private func detachRoom() {
+        let hadRoom = OnlineSession.loadSaved() != nil
+        OnlineSession.store(nil)
+        UserDefaults.standard.removeObject(forKey: Self.activeRoomStampKey)
+        UserDefaults.standard.removeObject(forKey: Self.roomOwnerKey)
+        UserDefaults.standard.removeObject(forKey: Self.recentRoomsKey)
+        AppRouter.shared.openOnlineFromNotification = false
+        // RootView owns the live session privately. Rebuild it via the app's existing identity.
+        if hadRoom { AppSettings.shared.languageTick += 1 }
+    }
+
     func activeRoomChanged() {
-        UserDefaults.standard.set(Date.syncNow, forKey: Self.activeRoomStampKey)
+        let info = OnlineSession.loadSaved()
+        if let info, UserDefaults.standard.string(forKey: seatKey(info)) == Self.unverifiedSeat { return }
+        let previous = UserDefaults.standard.object(forKey: Self.activeRoomStampKey) as? Date
+        let stamp = max(Date.syncNow, previous?.addingTimeInterval(1) ?? .distantPast)
+        guard bindRoom(info, to: AccountStore.shared.userID ?? "", at: stamp) else {
+            detachRoom()
+            return
+        }
         localChange()
     }
 
@@ -179,6 +254,7 @@ final class CloudSync: ObservableObject {
 
     /// Pushes pending changes before the app is suspended.
     func flushInBackground() {
+        HistoryStore.shared.flush()
         guard AccountStore.shared.isSignedIn else { return }
         debounce?.cancel()
         let app = UIApplication.shared
@@ -186,11 +262,15 @@ final class CloudSync: ObservableObject {
         task = app.beginBackgroundTask { app.endBackgroundTask(task) }
         Task {
             await sync()
+            HistoryStore.shared.flush()
             app.endBackgroundTask(task)
         }
     }
 
     func didSignIn(suggestedName: String?) async {
+        let userID = AccountStore.shared.userID
+        HistoryStore.shared.switchOwner(to: userID)
+        prepareRoom(for: userID, signingIn: true)
         self.suggestedName = suggestedName
         if state?.userID != AccountStore.shared.userID { state = nil }
         await sync()
@@ -198,6 +278,16 @@ final class CloudSync: ObservableObject {
 
     func didSignOut() {
         debounce?.cancel()
+        activeSync?.cancel()
+        activeSync = nil
+        pending = false
+        isSyncing = false
+        suggestedName = nil
+        detachRoom()
+        HistoryStore.shared.switchOwner(to: nil)
+        AppSettings.shared.syncedSettingsUpdatedAt = nil
+        AppSettings.shared.playerName = ""
+        settingsSnapshot = AppSettings.shared.synced
         state = nil
         lastSynced = nil
         lastError = nil
@@ -210,41 +300,53 @@ final class CloudSync: ObservableObject {
         guard let userID = AccountStore.shared.userID else { return }
         if isSyncing { pending = true; return }
         isSyncing = true
-        defer {
-            isSyncing = false
-            if pending { pending = false; syncSoon(delay: 1) }
-        }
+        let sessionID = AccountStore.shared.sessionID
+        let task = Task { await self.sync(userID: userID, sessionID: sessionID) }
+        activeSync = task
+        await task.value
+        guard AccountStore.shared.sessionID == sessionID else { return }
+        activeSync = nil
+        isSyncing = false
+        if pending { pending = false; syncSoon(delay: 1) }
+    }
+
+    private func sync(userID: String, sessionID: UUID) async {
         var s = (state?.userID == userID ? state : nil) ?? State(userID: userID)
         do {
-            try await withAuthRetry { token in try await self.run(&s, token: token) }
+            try checkSession(userID, sessionID)
+            try await AccountStore.shared.authorized { token in
+                try await self.run(&s, token: token, sessionID: sessionID)
+            }
+            try checkSession(userID, sessionID)
             s.linked = true
             s.lastSynced = Date()
             lastSynced = s.lastSynced
             lastError = nil
             suggestedName = nil
-            if AccountStore.shared.userID == userID { save(s) }
+            save(s)
         } catch {
-            if AccountStore.shared.userID == userID { save(s) }
+            guard AccountStore.shared.sessionID == sessionID, AccountStore.shared.userID == userID else { return }
+            save(s)
             lastError = error.localizedDescription
         }
     }
 
-    private func withAuthRetry(_ body: (String) async throws -> Void) async throws {
-        do {
-            try await body(try await AccountStore.shared.accessToken())
-        } catch let error as AccountError where error.isUnauthorized {
-            AccountStore.shared.expireAccessToken()
-            try await body(try await AccountStore.shared.accessToken())
+    private func checkSession(_ userID: String, _ sessionID: UUID) throws {
+        try Task.checkCancellation()
+        guard AccountStore.shared.sessionID == sessionID, AccountStore.shared.userID == userID else {
+            throw CancellationError()
         }
     }
 
-    private func run(_ s: inout State, token: String) async throws {
+    private func run(_ s: inout State, token: String, sessionID: UUID) async throws {
         let history = HistoryStore.shared
         let settings = AppSettings.shared
         let firstLink = !s.linked
+        try checkSession(s.userID, sessionID)
 
         // Pull.
         let profileRow = try await api.rows("profiles", query: [URLQueryItem(name: "limit", value: "1")], token: token).rows.first
+        try checkSession(s.userID, sessionID)
         var remoteGames: [SyncMerge.RemoteGame] = []
         var cursor: String?
         var maxUpdated = s.gameCursor
@@ -253,6 +355,7 @@ final class CloudSync: ObservableObject {
             if let since = s.gameCursor { query.append(URLQueryItem(name: "updated_at", value: "gt.\(since)")) }
             if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
             let page = try await api.rows("game_records", query: query, token: token)
+            try checkSession(s.userID, sessionID)
             for row in page.rows {
                 if let updated = row["updated_at"] as? String { maxUpdated = updated }
                 if let game = Self.remoteGame(row) { remoteGames.append(game) }
@@ -261,7 +364,9 @@ final class CloudSync: ObservableObject {
         } while cursor != nil
 
         // Merge games.
-        let merged = SyncMerge.games(local: history.records, tombstones: history.tombstones, remote: remoteGames)
+        let merged = SyncMerge.games(local: history.records.filter { history.owns($0.id) },
+                                     tombstones: history.tombstones.filter { history.owns($0.key) },
+                                     remote: remoteGames.filter { history.canImport($0.id) })
         for (id, at) in merged.inSync { s.pushed[id] = at }
         for (id, at) in merged.inSyncTombstones { s.pushedTombstones[id] = at }
         var tombstones = merged.tombstones
@@ -271,20 +376,17 @@ final class CloudSync: ObservableObject {
             s.pushedTombstones[id] = nil
         }
 
-        // Merge stats.
-        let remoteStats: Stamped<PlayerStats>? = Self.decode(profileRow?["stats"])
-        var stats = history.stats
-        if let remoteStats, let value = remoteStats.value {
-            if firstLink {
-                stats = SyncMerge.firstLink(local: stats, remote: value)
-            } else if remoteStats.updatedAt > (stats.updatedAt ?? .distantPast) {
-                stats = value
-                stats.updatedAt = remoteStats.updatedAt
-                s.pushedStatsAt = remoteStats.updatedAt
-            }
+        // Merge by identity on every pull, even if both devices saved in the same second.
+        var remoteStats: StatsProfile? = Self.decode(profileRow?["stats"])
+        if remoteStats == nil, let legacy: Stamped<PlayerStats> = Self.decode(profileRow?["stats"]), let value = legacy.value {
+            remoteStats = StatsProfile(updatedAt: legacy.updatedAt, value: value)
         }
-        if stats.updatedAt == nil { stats.updatedAt = .syncNow }
-        history.applySynced(records: merged.records, tombstones: tombstones, stats: stats)
+        var ledger = history.ledger
+        if let remoteStats {
+            ledger = ledger.merging(remoteStats.ledger ?? OutcomeLedger(base: remoteStats.value))
+        }
+        ledger.linked = true
+        history.applySynced(records: merged.records, tombstones: tombstones, ledger: ledger)
 
         // Merge settings. On a device's first link the backup wins, so a new phone restores it.
         let remoteSettings: Stamped<SyncedSettings>? = Self.decode(profileRow?["settings"])
@@ -308,16 +410,32 @@ final class CloudSync: ObservableObject {
         // end a game that is still open here.
         let defaults = UserDefaults.standard
         let remoteRoom: Stamped<OnlineSessionInfo>? = Self.decode(profileRow?["active_room"])
-        var roomAt = defaults.object(forKey: Self.activeRoomStampKey) as? Date
+        let hasOwner = defaults.string(forKey: Self.roomOwnerKey) == s.userID
+        var roomAt = hasOwner ? defaults.object(forKey: Self.activeRoomStampKey) as? Date : nil
         if let remoteRoom, remoteRoom.updatedAt > (roomAt ?? .distantPast) {
-            if let info = remoteRoom.value, OnlineSession.loadSaved()?.roomCode != info.roomCode {
-                OnlineSession.store(info)
-                AppRouter.shared.openOnlineFromNotification = true
+            if let info = remoteRoom.value {
+                if defaults.string(forKey: seatKey(info)) == Self.unverifiedSeat {
+                    defaults.removeObject(forKey: seatKey(info))
+                }
+                if bindRoom(info, to: s.userID, at: remoteRoom.updatedAt) {
+                    if OnlineSession.loadSaved() != info {
+                        OnlineSession.store(info)
+                        AppRouter.shared.openOnlineFromNotification = true
+                    }
+                    roomAt = remoteRoom.updatedAt
+                    s.pushedRoomAt = roomAt
+                }
+            } else {
+                // Keep a live game playable here without republishing a seat cleared elsewhere.
+                _ = bindRoom(nil, to: s.userID, at: remoteRoom.updatedAt)
+                roomAt = remoteRoom.updatedAt
+                s.pushedRoomAt = roomAt
             }
-            roomAt = remoteRoom.updatedAt
-            defaults.set(roomAt, forKey: Self.activeRoomStampKey)
-            s.pushedRoomAt = roomAt
         }
+        // Snapshot before any further suspension. Never mix a timestamp with a later seat.
+        let room = OnlineSession.loadSaved()
+        let canPushRoom = defaults.string(forKey: Self.roomOwnerKey) == s.userID
+            && (room.map { $0.role == .spectator || defaults.string(forKey: seatKey($0)) == s.userID } ?? true)
 
         // Merge recent room codes.
         let remoteRecent = (profileRow?["recent_rooms"] as? [String: Any])?["codes"] as? [String] ?? []
@@ -325,12 +443,13 @@ final class CloudSync: ObservableObject {
         defaults.set(recent, forKey: Self.recentRoomsKey)
 
         // Push games.
-        let dirtyGames = history.records.filter { s.pushed[$0.id] != $0.lastChange }
-        let dirtyTombs = history.tombstones.filter { s.pushedTombstones[$0.key] != $0.value }
+        let dirtyGames = merged.records.filter { s.pushed[$0.id] != $0.lastChange }
+        let dirtyTombs = tombstones.filter { s.pushedTombstones[$0.key] != $0.value }
         var rows: [(UUID, Date, Bool, [String: Any])] = dirtyGames.compactMap { r in Self.row(for: r).map { (r.id, r.lastChange, false, $0) } }
         rows += dirtyTombs.map { id, at in (id, at, true, Self.tombstoneRow(id: id, deletedAt: at)) }
         for chunk in stride(from: 0, to: rows.count, by: 25).map({ Array(rows[$0..<min($0 + 25, rows.count)]) }) {
             try await api.upsert("game_records", onConflict: "id", rows: chunk.map(\.3), token: token)
+            try checkSession(s.userID, sessionID)
             for (id, at, isTomb, _) in chunk {
                 if isTomb { s.pushedTombstones[id] = at } else { s.pushed[id] = at }
             }
@@ -338,19 +457,26 @@ final class CloudSync: ObservableObject {
         s.gameCursor = maxUpdated
 
         // Push the profile when anything in it is newer than the backup.
-        let statsAt = history.stats.updatedAt
+        let statsChanged = remoteStats?.ledger != history.ledger
+        let previousStamp = remoteStats?.updatedAt ?? .distantPast
+        let statsAt = statsChanged ? max(Date.syncNow, previousStamp.addingTimeInterval(1)) : previousStamp
         let settingsAt = settings.syncedSettingsUpdatedAt
-        let needsProfile = profileRow == nil || firstLink || s.pushedStatsAt != statsAt || s.pushedSettingsAt != settingsAt
+        let needsProfile = profileRow == nil || firstLink || statsChanged || s.pushedSettingsAt != settingsAt
             || s.pushedRoomAt != roomAt || recent != remoteRecent
         if needsProfile {
+            var summary = history.stats
+            summary.updatedAt = statsAt
             var profile: [String: Any] = [
                 "display_name": settings.playerName,
                 "settings": Self.object(Stamped(updatedAt: settingsAt ?? .syncNow, value: settings.synced)) ?? NSNull(),
-                "stats": Self.object(Stamped(updatedAt: statsAt ?? .syncNow, value: history.stats)) ?? NSNull(),
+                "stats": Self.object(StatsProfile(updatedAt: statsAt, value: summary, ledger: history.ledger)) ?? NSNull(),
                 "recent_rooms": ["codes": recent],
             ]
-            if let roomAt { profile["active_room"] = Self.object(Stamped(updatedAt: roomAt, value: OnlineSession.loadSaved())) ?? NSNull() }
+            if canPushRoom, let roomAt, remoteRoom?.updatedAt != roomAt {
+                profile["active_room"] = Self.object(Stamped(updatedAt: roomAt, value: room)) ?? NSNull()
+            }
             try await api.upsert("profiles", onConflict: "owner_id", rows: [profile], token: token)
+            try checkSession(s.userID, sessionID)
             s.pushedStatsAt = statsAt
             s.pushedSettingsAt = settingsAt
             s.pushedRoomAt = roomAt

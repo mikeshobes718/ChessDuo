@@ -37,6 +37,8 @@ final class AccountStore: ObservableObject {
 
     private let api = BerthAuthAPI()
     private let keychainKey = "session"
+    /// Invalidates in-flight requests even if the same user signs back in.
+    private(set) var sessionID = UUID()
     private var refreshTask: Task<AccountSession, Error>?
     private let apple = AppleSignIn()
     private let google = GoogleSignIn()
@@ -256,15 +258,21 @@ final class AccountStore: ObservableObject {
     func accessToken() async throws -> String {
         guard let current = stored else { throw AccountError.server(status: 401, code: "unauthorized", message: "Signed out.") }
         if current.session.expiresAt.timeIntervalSinceNow > 60 { return current.session.accessToken }
-        if let refreshTask { return try await refreshTask.value.accessToken }
+        let expected = sessionID
+        if let refreshTask {
+            let session = try await refreshTask.value
+            guard sessionID == expected else { throw CancellationError() }
+            return session.accessToken
+        }
         let task = Task { try await api.refresh(current.session.refreshToken) }
         refreshTask = task
-        defer { refreshTask = nil }
+        defer { if sessionID == expected { refreshTask = nil } }
         do {
             let session = try await task.value
-            if stored != nil { save(Stored(session: session, provider: current.provider)) }
+            guard sessionID == expected else { throw CancellationError() }
+            save(Stored(session: session, provider: current.provider))
             return session.accessToken
-        } catch let error as AccountError where error.isUnauthorized {
+        } catch let error as AccountError where error.isUnauthorized && sessionID == expected {
             clearLocal()
             throw error
         }
@@ -277,8 +285,24 @@ final class AccountStore: ObservableObject {
         save(value)
     }
 
-    func signOut(everywhere: Bool = false) async {
-        if let token = try? await accessToken() { try? await api.logOut(token: token, everywhere: everywhere) }
+    @discardableResult
+    func signOut(everywhere: Bool = false) async -> Bool {
+        guard begin() else { return false }
+        defer { isBusy = false }
+        let expected = sessionID
+        do {
+            try await authorized { try await self.api.logOut(token: $0, everywhere: everywhere) }
+        } catch {
+            // Local sign-out is available offline. Global revocation requires confirmation.
+            if everywhere { return false }
+        }
+        if sessionID == expected { clearLocal() }
+        return true
+    }
+
+    /// The explicit offline fallback must not wait on another request.
+    func signOutLocally() {
+        guard !isBusy else { return }
         clearLocal()
     }
 
@@ -341,6 +365,8 @@ final class AccountStore: ObservableObject {
     }
 
     private func finishSignIn(_ session: AccountSession, provider: AccountProvider, name: String?) async throws {
+        if hasSession { clearLocal() }
+        sessionID = UUID()
         save(Stored(session: session, provider: provider))
         devices = []
         devicesLoaded = false
@@ -353,12 +379,20 @@ final class AccountStore: ObservableObject {
     }
 
     /// Runs a signed-in call, refreshing once if the server says the access token is stale.
-    private func authorized<T>(_ body: (String) async throws -> T) async throws -> T {
+    func authorized<T>(_ body: (String) async throws -> T) async throws -> T {
+        let expected = sessionID
+        func perform() async throws -> T {
+            let token = try await accessToken()
+            guard sessionID == expected else { throw CancellationError() }
+            let result = try await body(token)
+            guard sessionID == expected else { throw CancellationError() }
+            return result
+        }
         do {
-            return try await body(try await accessToken())
-        } catch let error as AccountError where error.isUnauthorized && stored != nil {
+            return try await perform()
+        } catch let error as AccountError where error.isUnauthorized && stored != nil && sessionID == expected {
             expireAccessToken()
-            return try await body(try await accessToken())
+            return try await perform()
         }
     }
 
@@ -389,6 +423,9 @@ final class AccountStore: ObservableObject {
     }
 
     private func clearLocal() {
+        sessionID = UUID()
+        refreshTask?.cancel()
+        refreshTask = nil
         stored = nil
         devices = []
         devicesLoaded = false

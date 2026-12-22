@@ -561,6 +561,7 @@ struct AccountView: View {
     @State private var confirmDelete = false
     @State private var confirmSignOut = false
     @State private var confirmSignOutEverywhere = false
+    @State private var signOutFailed = false
     @State private var showChangeEmail = false
 
     var body: some View {
@@ -584,7 +585,7 @@ struct AccountView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(L10n.t("account.backup")).font(.subheadline.weight(.semibold)).foregroundStyle(Duo.secondaryText(scheme)).padding(.leading, 4)
                     VStack(spacing: 0) {
-                        row(L10n.t("account.backup.games"), icon: "clock.arrow.circlepath", trailing: "\(history.records.count)")
+                        row(L10n.t("account.backup.games"), icon: "clock.arrow.circlepath", trailing: "\(history.records.filter { history.owns($0.id) }.count)")
                         Divider().padding(.leading, 48)
                         row(L10n.t("account.backup.stats"), icon: "chart.bar.fill", trailing: nil)
                         Divider().padding(.leading, 48)
@@ -677,13 +678,20 @@ struct AccountView: View {
         .navigationTitle(L10n.t("account.title"))
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(L10n.t("account.signOut.confirm"), isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button(L10n.t("account.signOut"), role: .destructive) { Task { await account.signOut(); dismiss() } }
+            Button(L10n.t("account.signOut"), role: .destructive) { Task { if await account.signOut() { dismiss() } } }
             Button(L10n.t("cancel"), role: .cancel) {}
         } message: { Text(L10n.t("account.signOut.note")) }
         .confirmationDialog(L10n.t("account.signOutEverywhere.confirm"), isPresented: $confirmSignOutEverywhere, titleVisibility: .visible) {
-            Button(L10n.t("account.signOutEverywhere"), role: .destructive) { Task { await account.signOut(everywhere: true); dismiss() } }
+            Button(L10n.t("account.signOutEverywhere"), role: .destructive) { signOutEverywhere() }
             Button(L10n.t("cancel"), role: .cancel) {}
         } message: { Text(L10n.t("account.signOutEverywhere.note")) }
+        .alert(L10n.t("account.signOutEverywhere.failed"), isPresented: $signOutFailed) {
+            Button(L10n.t("account.signOutEverywhere.retry")) { signOutEverywhere() }
+            Button(L10n.t("account.signOut.localOnly"), role: .destructive) {
+                account.signOutLocally()
+            }
+            Button(L10n.t("cancel"), role: .cancel) {}
+        } message: { Text(L10n.t("account.signOutEverywhere.warning")) }
         .sheet(isPresented: $showChangeEmail) { ChangeEmailSheet() }
         .alert(L10n.t("account.delete.confirm"), isPresented: $confirmDelete) {
             Button(L10n.t("cancel"), role: .cancel) {}
@@ -693,6 +701,13 @@ struct AccountView: View {
         // Keeps the email label current if it changed on another device.
         .task { await account.refreshUser() }
         .onChange(of: account.hasSession) { _, has in if !has { dismiss() } }
+    }
+
+    private func signOutEverywhere() {
+        Task {
+            if await account.signOut(everywhere: true) { dismiss() }
+            else { signOutFailed = true }
+        }
     }
 
     private func row(_ title: String, icon: String, trailing: String?) -> some View {
