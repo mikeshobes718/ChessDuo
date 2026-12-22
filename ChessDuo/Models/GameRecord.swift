@@ -1,4 +1,41 @@
 import Foundation
+import CryptoKit
+
+struct OnlineRoundID {
+    let eventID: String
+
+    init(room: String, round: Int?, version: Int, role: OnlineRole) {
+        // Older servers have no round number. Their terminal version survives a relaunch.
+        let key = round.map(String.init) ?? "v\(version)"
+        eventID = "online:\(room.uppercased()):\(key):\(role.rawValue)"
+    }
+
+    var uuid: UUID {
+        let b = Array(SHA256.hash(data: Data(eventID.utf8)).prefix(16))
+        return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+                            b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
+    }
+}
+
+extension GameResult {
+    static func online(status: String, endReason: String?, replay: GameResult?) -> GameResult {
+        let winner: PieceColor? = status == "white_won" ? .white : (status == "black_won" ? .black : nil)
+        let termination: GameTermination
+        switch endReason {
+        case "checkmate": termination = .checkmate
+        case "stalemate": termination = .stalemate
+        case "repetition": termination = .threefoldRepetition
+        case "material": termination = .insufficientMaterial
+        case "fifty_moves": termination = .fiftyMoveRule
+        case "agreement": termination = .drawAgreed
+        case "resignation": termination = .resignation
+        default:
+            if let replay, replay.winner == winner || status == "checkmate" { return replay }
+            termination = winner == nil ? .drawAgreed : .resignation
+        }
+        return GameResult(winner: winner, termination: termination)
+    }
+}
 
 enum GameMode: String, Codable, Hashable {
     case local, computer, online, puzzle, analysis
@@ -48,7 +85,7 @@ struct GameRecord: Codable, Identifiable, Hashable {
     var game: ChessGame {
         var g = ChessGame(fen: startFEN)
         for m in moves { g.play(m.move, assisted: m.assisted) }
-        if let result, g.result == nil { g.setResult(result) }
+        if let result, mode == .online || g.result == nil { g.setResult(result) }
         return g
     }
 

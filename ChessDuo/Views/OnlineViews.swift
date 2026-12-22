@@ -9,6 +9,7 @@ struct OnlineLobbyView: View {
 
     @State private var name = ""
     @State private var code = ""
+    @AppStorage("online.colorPreference") private var colorPreference = "random"
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var recentCodes: [String] = UserDefaults.standard.stringArray(forKey: "online.recentCodes") ?? []
@@ -32,6 +33,14 @@ struct OnlineLobbyView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Label(L10n.t("lobby.create"), systemImage: "plus.circle.fill").font(.headline)
                         Text(L10n.t("lobby.create.sub")).font(.subheadline).foregroundStyle(Duo.secondaryText(scheme))
+                        Text(L10n.t("computer.playAs")).font(.subheadline.weight(.semibold))
+                        Picker(L10n.t("computer.playAs"), selection: $colorPreference) {
+                            Text(L10n.t("game.white")).tag("white")
+                            Text(L10n.t("computer.random")).tag("random")
+                            Text(L10n.t("game.black")).tag("black")
+                        }
+                        .pickerStyle(.segmented)
+                        .disabled(isLoading)
                         Button { Task { await create() } } label: {
                             if isLoading { ProgressView().tint(.white) } else { Text(L10n.t("lobby.create")) }
                         }
@@ -59,12 +68,20 @@ struct OnlineLobbyView: View {
                             Button(L10n.t("lobby.joinButton")) { Task { await join() } }.buttonStyle(DuoPrimaryButtonStyle(tint: Duo.teal)).disabled(isLoading)
                             Button(L10n.t("lobby.watchButton")) { Task { await spectate() } }.buttonStyle(DuoSecondaryButtonStyle()).disabled(isLoading)
                         }
-                        if !recentCodes.isEmpty {
+                        if !roomCodes.isEmpty {
                             Text(L10n.t("lobby.recent")).font(.caption.weight(.semibold)).foregroundStyle(Duo.secondaryText(scheme))
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack {
-                                    ForEach(recentCodes, id: \.self) { c in
-                                        Button(c) { code = c }.font(.caption.monospaced().weight(.bold)).padding(.horizontal, 10).padding(.vertical, 6).background(Color.secondary.opacity(0.12), in: Capsule())
+                                    ForEach(roomCodes, id: \.self) { c in
+                                        Button {
+                                            if let seat = OnlineSession.seat(for: c) { resume(seat) }
+                                            else { code = c }
+                                        } label: {
+                                            if OnlineSession.seat(for: c) != nil { Label(c, systemImage: "play.fill") }
+                                            else { Text(c) }
+                                        }
+                                        .font(.caption.monospaced().weight(.bold)).padding(.horizontal, 10).padding(.vertical, 6).background(Color.secondary.opacity(0.12), in: Capsule())
+                                        .disabled(isLoading)
                                     }
                                 }
                             }
@@ -90,6 +107,16 @@ struct OnlineLobbyView: View {
         }
     }
 
+    private var roomCodes: [String] {
+        let held = OnlineSession.seats.map(\.roomCode)
+        return held + recentCodes.filter { !held.contains($0) }
+    }
+
+    private func resume(_ seat: OnlineSessionInfo) {
+        remember(seat.roomCode)
+        onSession(OnlineSession(info: seat, initial: nil))
+    }
+
     private func validName() -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { errorMessage = L10n.t("lobby.needName"); return nil }
@@ -109,7 +136,7 @@ struct OnlineLobbyView: View {
         guard let n = validName() else { return }
         isLoading = true; defer { isLoading = false }
         do {
-            let r = try await api.create(name: n)
+            let r = try await api.create(name: n, colorPreference: colorPreference)
             guard let room = r.roomCode, let token = r.playerToken else { errorMessage = L10n.t("error.network"); return }
             let role = OnlineRole(rawValue: r.color ?? "white") ?? .white
             let info = OnlineSessionInfo(roomCode: room, playerToken: token, role: role, playerName: n)
@@ -120,9 +147,10 @@ struct OnlineLobbyView: View {
     }
 
     private func join() async {
-        guard let n = validName() else { return }
         let c = code.trimmingCharacters(in: .whitespaces).uppercased()
         guard !c.isEmpty else { errorMessage = L10n.t("lobby.needCode"); return }
+        if let seat = OnlineSession.seat(for: c) { resume(seat); return }
+        guard let n = validName() else { return }
         isLoading = true; defer { isLoading = false }
         do {
             let r = try await api.join(name: n, roomCode: c)
@@ -171,7 +199,9 @@ struct OnlineGameView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if session.isWaiting { waitingRoom } else { gameLayout }
+                if let message = session.unavailableMessage {
+                    ContentUnavailableView(message, systemImage: "exclamationmark.triangle")
+                } else if session.isWaiting { waitingRoom } else { gameLayout }
             }
             .duoBackground()
             .navigationBarTitleDisplayMode(.inline)
@@ -228,9 +258,12 @@ struct OnlineGameView: View {
                 if let result = session.localGame.result {
                     GameOverSheet(result: result, whiteName: session.whiteName, blackName: session.blackName, me: session.myColor, moveCount: session.localGame.history.count, review: session.review, isReviewing: session.isReviewing, reviewProgress: 0,
                                   onRematch: session.isSpectator ? nil : { session.rematch() },
-                                  onReview: { session.showGameOver = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showReview = true } },
-                                  onShare: { session.showGameOver = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { shareItems = [session.pgn()] } },
+                                  onReview: { afterGameOver { showReview = true } },
+                                  onShare: { afterGameOver { shareItems = [session.pgn()] } },
                                   onClose: { session.showGameOver = false })
+                        .overlay(alignment: .top) {
+                            if let toast = session.toast { ToastView(toast: toast) }
+                        }
                 }
             }
             .sheet(isPresented: $showReview) {
@@ -246,11 +279,28 @@ struct OnlineGameView: View {
             }
             .onChange(of: settings.moveGuide) { _, _ in session.refreshInteraction() }
             .onChange(of: settings.highlightThreats) { _, _ in session.refreshInteraction() }
+            .onChange(of: session.round) { _, _ in
+                showReview = false
+                showResign = false
+                showDraw = false
+                showUndo = false
+                showPlayForMe = false
+                showCoachHistory = false
+                shareItems = nil
+            }
         }
         .overlay(alignment: .top) {
             if let toast = session.toast { ToastView(toast: toast).padding(.top, 60).transition(.move(edge: .top).combined(with: .opacity)) }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: session.toast)
+    }
+
+    private func afterGameOver(_ action: @escaping () -> Void) {
+        let round = session.round
+        session.showGameOver = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            if session.round == round { action() }
+        }
     }
 
     private var waitingRoom: some View {
@@ -322,7 +372,7 @@ struct OnlineGameView: View {
             if settings.playForMe { actionButton("cpu", L10n.t("game.playForMe"), enabled: session.canMove) { showPlayForMe = true } }
             actionButton("equal.circle", L10n.t("game.draw"), enabled: !session.isFinished && session.drawOfferBy == nil) { showDraw = true }
             if !session.canMove && !session.isFinished {
-                actionButton("hand.wave.fill", L10n.t("game.nudge"), enabled: session.nudgeCooldown == 0) { session.nudge() }
+                actionButton("hand.wave.fill", L10n.t("game.nudge"), enabled: session.canNudge) { session.nudge() }
             }
             if session.isFinished {
                 actionButton("arrow.counterclockwise", L10n.t("game.rematch"), enabled: true, tint: Duo.mint) { session.rematch() }

@@ -49,16 +49,25 @@ final class AppRouter: ObservableObject {
     @Published var openOnlineFromNotification = false
 
     func handle(url: URL) {
-        // chessduo://room/CODE  or chessduo://join?code=CODE
-        guard url.scheme?.lowercased() == "chessduo" else { return }
-        var code: String?
-        if url.host?.lowercased() == "room" { code = url.pathComponents.dropFirst().first }
-        if code == nil, let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
-            code = items.first { $0.name.lowercased() == "code" }?.value
+        let scheme = url.scheme?.lowercased()
+        guard scheme == "chessduo" || (scheme == "https" && url.host != nil) else { return }
+        let path = url.pathComponents.dropFirst()
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        if scheme == "chessduo", url.host?.lowercased() == "room", let code = path.first {
+            openRoom(code)
+        } else if scheme == "https", path.count == 2, path.first == "r", let code = path.last {
+            openRoom(code)
+        } else if let code = items?.first(where: {
+            $0.name.lowercased() == "room" || (scheme == "chessduo" && $0.name.lowercased() == "code")
+        })?.value {
+            openRoom(code)
         }
-        if let code, !code.isEmpty {
-            pendingRoomCode = code.uppercased()
-        }
+    }
+
+    func openRoom(_ value: String) {
+        let code = value.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard (1...8).contains(code.count), code.allSatisfy({ $0.isLetter || $0.isNumber }) else { return }
+        pendingRoomCode = code
     }
 }
 
@@ -74,7 +83,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        // Push is optional; nothing to do.
+        Task { @MainActor in PushManager.shared.registrationFailed() }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
@@ -82,7 +91,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        await MainActor.run { AppRouter.shared.openOnlineFromNotification = true }
+        let payload = response.notification.request.content.userInfo
+        let code = payload["roomCode"] as? String
+        let url = (payload["url"] as? String).flatMap(URL.init(string:))
+        await MainActor.run {
+            if let code, !code.isEmpty { AppRouter.shared.openRoom(code) }
+            else if let url { AppRouter.shared.handle(url: url) }
+            else { AppRouter.shared.openOnlineFromNotification = true }
+        }
     }
 }
 
@@ -94,6 +110,9 @@ final class PushManager: ObservableObject {
     @Published private(set) var authorization: UNAuthorizationStatus = .notDetermined
     private var pendingSession: OnlineSessionInfo?
     private let api = OnlineAPI()
+    private var needsDevice = false
+    private var needsSend = false
+    private var sending = false
 
     func refreshStatus() {
         UNUserNotificationCenter.current().getNotificationSettings { settings in
@@ -102,16 +121,47 @@ final class PushManager: ObservableObject {
     }
 
     func register(session: OnlineSessionInfo) {
-        pendingSession = session
-        guard AppSettings.shared.turnNotifications else { return }
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+        pendingSession = session.role == .spectator ? nil : session
+        needsDevice = false
+        needsSend = false
+        guard pendingSession != nil, AppSettings.shared.turnNotifications else { return }
+        requestDevice()
+    }
+
+    func correctSession(from old: OnlineSessionInfo, to new: OnlineSessionInfo) {
+        if pendingSession == old { pendingSession = new }
+    }
+
+    func detach(session: OnlineSessionInfo) {
+        if pendingSession == session {
+            pendingSession = nil
+            needsDevice = false
+            needsSend = false
+        }
+    }
+
+    private func requestDevice() {
+        guard let seat = pendingSession else { return }
+        needsDevice = false
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
             Task { @MainActor in
                 self.refreshStatus()
-                guard granted else { return }
+                guard self.pendingSession?.playerToken == seat.playerToken, AppSettings.shared.turnNotifications else { return }
+                guard granted else { self.needsDevice = error != nil; return }
                 UIApplication.shared.registerForRemoteNotifications()
-                if let token = self.token { self.send(token: token) }
+                if self.token != nil { self.queueSend() }
             }
         }
+    }
+
+    func registrationFailed() {
+        needsDevice = pendingSession != nil && AppSettings.shared.turnNotifications
+    }
+
+    func retryIfNeeded(for session: OnlineSessionInfo) {
+        guard pendingSession == session, session.role != .spectator else { return }
+        if needsDevice && AppSettings.shared.turnNotifications { requestDevice() }
+        if needsSend { send() }
     }
 
     /// Pushes set badge 1 and the app has no inbox, so opening the app means they've been seen.
@@ -123,16 +173,42 @@ final class PushManager: ObservableObject {
 
     func didReceive(token: String) {
         self.token = token
-        send(token: token)
+        needsDevice = false
+        queueSend()
     }
 
     func updatePreference() {
-        guard let token, let session = pendingSession else { return }
-        Task { try? await api.registerPush(session, token: token, turnAlerts: AppSettings.shared.turnNotifications) }
+        guard let session = pendingSession, session.role != .spectator else { return }
+        if AppSettings.shared.turnNotifications { requestDevice() }
+        else {
+            needsDevice = false
+            queueSend()
+        }
     }
 
-    private func send(token: String) {
-        guard let session = pendingSession, session.role != .spectator else { return }
-        Task { try? await api.registerPush(session, token: token, turnAlerts: AppSettings.shared.turnNotifications) }
+    private func queueSend() {
+        needsSend = true
+        send()
+    }
+
+    // Serialize preference changes, so a slow registration cannot overwrite a later toggle.
+    private func send() {
+        guard !sending, let token, let session = pendingSession, session.role != .spectator else { return }
+        let enabled = AppSettings.shared.turnNotifications
+        needsSend = false
+        sending = true
+        Task {
+            do {
+                try await api.registerPush(session, token: token, turnAlerts: enabled)
+            } catch {
+                if !needsSend, pendingSession?.playerToken == session.playerToken {
+                    needsSend = true
+                    sending = false
+                    return // Retry after a successful poll.
+                }
+            }
+            sending = false
+            if needsSend { send() }
+        }
     }
 }

@@ -4,12 +4,13 @@ enum OnlineError: LocalizedError {
     case network
     case server(String)
     case invalid
+    case unavailableRoom(String)
 
     var errorDescription: String? {
         switch self {
         case .network: return L10n.t("error.network")
         case .invalid: return L10n.t("error.network")
-        case .server(let message):
+        case .server(let message), .unavailableRoom(let message):
             if message.localizedCaseInsensitiveContains("not found") { return L10n.t("error.roomNotFound") }
             return message
         }
@@ -31,8 +32,8 @@ struct OnlineAPI {
         publishableKey = Bundle.main.object(forInfoDictionaryKey: "API_PUBLISHABLE_KEY") as? String
     }
 
-    func create(name: String) async throws -> OnlineResponse {
-        try await send(["action": "create", "name": name, "playerName": name])
+    func create(name: String, colorPreference: String = "random") async throws -> OnlineResponse {
+        try await send(["action": "create", "name": name, "playerName": name, "colorPreference": colorPreference])
     }
 
     func join(name: String, roomCode: String) async throws -> OnlineResponse {
@@ -116,7 +117,8 @@ struct OnlineAPI {
             guard let id = row["id"] as? String, let roomCode = row["roomCode"] as? String else { return nil }
             let endedRaw = row["endedAt"] as? String ?? ""
             let review = row["review"] as? [String: Any]
-            let moves = (review?["moves"] as? [[String: Any]])?.compactMap { $0["san"] as? String } ?? []
+            let history = row["moveHistory"] as? [[String: Any]] ?? review?["moves"] as? [[String: Any]]
+            let moves = history?.compactMap { $0["san"] as? String } ?? []
             return OnlineArchive(
                 id: id,
                 roomCode: roomCode,
@@ -126,7 +128,9 @@ struct OnlineAPI {
                 resultText: row["result"] as? String ?? (row["status"] as? String ?? ""),
                 moveCount: row["moveCount"] as? Int ?? moves.count,
                 endedAt: iso.date(from: endedRaw) ?? isoBasic.date(from: endedRaw) ?? Date(),
-                sans: moves
+                sans: moves,
+                round: row["round"] as? Int,
+                endReason: row["endReason"] as? String
             )
         }
     }
@@ -185,7 +189,15 @@ struct OnlineAPI {
             guard let http = response as? HTTPURLResponse else { throw OnlineError.invalid }
             let decoded = try? JSONDecoder().decode(OnlineResponse.self, from: data)
             guard (200..<300).contains(http.statusCode) else {
-                throw OnlineError.server(decoded?.message ?? decoded?.error ?? "Request failed (\(http.statusCode)).")
+                let message = decoded?.message ?? decoded?.error ?? "Request failed (\(http.statusCode))."
+                // A gateway error alone must never invalidate a saved seat.
+                if http.statusCode == 404, message.localizedCaseInsensitiveContains("room not found") {
+                    throw OnlineError.unavailableRoom(L10n.t("error.roomNotFound"))
+                }
+                if http.statusCode == 401, message.localizedCaseInsensitiveContains("invalid player token") {
+                    throw OnlineError.unavailableRoom(L10n.t("online.invalidSeat"))
+                }
+                throw OnlineError.server(message)
             }
             guard let decoded else { throw OnlineError.invalid }
             return decoded

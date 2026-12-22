@@ -512,7 +512,10 @@ enum L10n {
         "account.sessions.unknownDevice": "Unknown device",
         "home.backup.title": "Back up your progress",
         "home.backup.sub": "Sign in to keep your games, stats and settings safe.",
-        "home.backup.action": "Sign in"
+        "home.backup.action": "Sign in",
+        // 2.3 online
+        "online.moveUnconfirmed": "Couldn’t confirm your move. Check the board after reconnecting.",
+        "online.invalidSeat": "This seat is no longer valid. Check the room code and try joining again."
     ]
 
     static let pt: [String: String] = [
@@ -974,7 +977,10 @@ enum L10n {
         "account.sessions.unknownDevice": "Aparelho desconhecido",
         "home.backup.title": "Faça backup do seu progresso",
         "home.backup.sub": "Entre para guardar suas partidas, estatísticas e ajustes.",
-        "home.backup.action": "Entrar"
+        "home.backup.action": "Entrar",
+        // 2.3 online
+        "online.moveUnconfirmed": "Não foi possível confirmar sua jogada. Confira o tabuleiro quando a conexão voltar.",
+        "online.invalidSeat": "Sua vaga não é mais válida. Confira o código da sala e tente entrar de novo."
     ]
 
     static let es: [String: String] = [
@@ -1436,7 +1442,10 @@ enum L10n {
         "account.sessions.unknownDevice": "Dispositivo desconocido",
         "home.backup.title": "Guarda tu progreso",
         "home.backup.sub": "Inicia sesión para mantener a salvo tus partidas, estadísticas y ajustes.",
-        "home.backup.action": "Iniciar sesión"
+        "home.backup.action": "Iniciar sesión",
+        // 2.3 online
+        "online.moveUnconfirmed": "No se pudo confirmar tu jugada. Revisa el tablero cuando vuelva la conexión.",
+        "online.invalidSeat": "Tu plaza ya no es válida. Comprueba el código de la sala e intenta unirte de nuevo."
     ]
 
     static func pieceName(_ kind: PieceKind) -> String {
