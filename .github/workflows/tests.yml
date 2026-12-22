@@ -1,0 +1,92 @@
+name: Tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "release/**"]
+    paths:
+      - "ChessDuo/**"
+      - "ChessDuoUITests/**"
+      - "berth/**"
+      - "project.yml"
+      - ".github/workflows/tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno check berth/functions/game.ts
+      - run: deno test -A berth/tests/game_test.ts
+
+  ui:
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: games
+            tests: testLanguageChangeKeepsGame testPassAndPlayCheckmateAndReview testComputerGameFullFlow
+          - name: screens
+            tests: testHomeAndSetupScreens testPromotionSheet testPuzzlesLearnSettings test3DCameraReset
+          - name: online-account
+            tests: testOnlineLobbyCreateAndLeave testSignedOutAccountSmoke testEmailAuthFlows
+    name: ui (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick a simulator
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          found = [(rt, d["udid"]) for rt, ds in json.load(sys.stdin)["devices"].items() if "iOS" in rt for d in ds if d["name"] == "iPhone 17 Pro"]
+          print(sorted(found)[-1][1])')
+          echo "SIM=$ID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$ID"
+          mkdir -p /tmp/chessduo-test/shots
+
+      - name: Generate the project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project ChessDuo.xcodeproj -scheme ChessDuo \
+            -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath /tmp/dd \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO > build.log 2>&1 \
+            || { grep "error:" build.log | sort -u | head -30; exit 1; }
+
+      - name: Test
+        run: |
+          set +e
+          ONLY=()
+          for t in ${{ matrix.tests }}; do ONLY+=("-only-testing:ChessDuoUITests/ChessDuoUITests/$t"); done
+          xcodebuild test-without-building -project ChessDuo.xcodeproj -scheme ChessDuo \
+            -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath /tmp/dd "${ONLY[@]}" > test.log 2>&1
+          RC=$?
+          grep -E "^Test Case.*(passed|failed)|error:" test.log | sort -u
+          exit $RC
+
+      - name: Keep screenshots of failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failures-${{ matrix.name }}
+          path: /tmp/chessduo-test/shots
+          if-no-files-found: ignore
