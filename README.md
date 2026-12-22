@@ -1,4 +1,4 @@
-# Chess Duo 2.0
+# Chess Duo
 
 Native SwiftUI chess for two, rebuilt from scratch. iOS 17+, iPhone and iPad.
 
@@ -26,8 +26,12 @@ The script regenerates the Xcode project with XcodeGen, builds Release outside i
 (`/tmp/chessduo-dd`), strips extended attributes and installs over Wi‑Fi with `devicectl`.
 Bundle id `com.mikeshobes.chesscoachduo` (same as the original app, so it replaces it in place).
 
+`scripts/testflight.sh` archives with the stable Xcode and uploads to App Store Connect. Raise the build
+number in `project.yml` first.
+
 ## Tests
 
+- Server: `deno test -A berth/tests/game_test.ts`.
 - Engine perft + rules: `/tmp/chessduo-test` harness (see git history) – all reference perft nodes match.
 - UI: `ChessDuoUITests` taps through every screen and control on the simulator:
   `xcodebuild -scheme ChessDuo -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max' test`
