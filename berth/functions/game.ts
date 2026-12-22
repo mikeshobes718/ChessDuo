@@ -1,4 +1,4 @@
-import { Chess } from "npm:chess.js@1.4.0";
+import { Chess, type Move } from "npm:chess.js@1.4.0";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 const APP_API_VERSION = "2.8.0";
@@ -38,7 +38,7 @@ const uiCopy: Record<AppLang, {
   createCoach: string;
   joinCoach: (white: string, joiner: string) => string;
   rematchCoach: string;
-  pushJoined: (name: string, code: string) => string;
+  pushJoined: (name: string, code: string, creatorMovesFirst: boolean) => string;
   pushYourMoveTitle: string;
   pushYourTurn: (name: string, san: string, code: string) => string;
   pushDrawOffer: (name: string, code: string) => string;
@@ -60,7 +60,7 @@ const uiCopy: Record<AppLang, {
     createCoach: "Share the room code (or tap Share). Colors are picked at random when your partner joins — White moves first. Tip: FaceTime while you play so you can talk through moves together.",
     joinCoach: (white, black) => `Both players are ready. ${white} plays White and moves first. ${black} plays Black. Tap a white piece to see where it can go.`,
     rematchCoach: "Rematch started. Same colors. White moves first. Goal: put the other king in checkmate.",
-    pushJoined: (name, code) => `${name} joined room ${code}. It's your move.`,
+    pushJoined: (name, code, creatorMovesFirst) => `${name} joined room ${code}. ${creatorMovesFirst ? "It's your move." : `${name} moves first.`}`,
     pushYourMoveTitle: "Your move",
     pushYourTurn: (name, san, code) => san
       ? `${name} played ${san}. Your turn in room ${code}.`
@@ -70,7 +70,8 @@ const uiCopy: Record<AppLang, {
     pushDrawAnswer: (name, code) => `${name} answered your draw offer in room ${code}.`,
     pushUndoAnswer: (name, code) => `${name} answered your undo request in room ${code}.`,
     pushRematch: (name, code) => `${name} started a rematch in room ${code}.`,
-    pushGameOver: (text, code) => `${text} in room ${code}. Tap to see the match review.`,    tipMove: (mover, from, to, san, next) => `Quick tip: ${mover} played ${from} → ${to} (${san}). ${next}, look for checks, captures, and threats.`,
+    pushGameOver: (text, code) => `${text} in room ${code}. Tap to see the match review.`,
+    tipMove: (mover, from, to, san, next) => `Quick tip: ${mover} played ${from} → ${to} (${san}). ${next}, look for checks, captures, and threats.`,
     tipHint: (from, to, san) => `Quick tip: try ${from} → ${to} (${san}). Look for checks, captures, and safe developing moves.`,
     tipHintNone: "Quick tip: there are no legal moves in this position.",
     tipGeneric: "Quick tip: look for checks, captures, and threats.",
@@ -83,7 +84,7 @@ const uiCopy: Record<AppLang, {
     createCoach: "Compartilhe o código da sala (ou toque em Compartilhar). As cores são sorteadas quando seu parceiro entrar — as Brancas começam. Dica: façam FaceTime enquanto jogam.",
     joinCoach: (white, black) => `Os dois estão prontos. ${white} joga de Brancas e começa. ${black} joga de Pretas. Toque numa peça branca para ver para onde ela pode ir.`,
     rematchCoach: "Revanche começada. Mesmas cores. As Brancas jogam primeiro. Objetivo: dar xeque-mate.",
-    pushJoined: (name, code) => `${name} entrou na sala ${code}. Sua vez.`,
+    pushJoined: (name, code, creatorMovesFirst) => `${name} entrou na sala ${code}. ${creatorMovesFirst ? "Sua vez." : `${name} começa.`}`,
     pushYourMoveTitle: "Sua vez",
     pushYourTurn: (name, san, code) => san
       ? `${name} jogou ${san}. Sua vez na sala ${code}.`
@@ -93,6 +94,7 @@ const uiCopy: Record<AppLang, {
     pushDrawAnswer: (name, code) => `${name} respondeu à oferta de empate na sala ${code}.`,
     pushUndoAnswer: (name, code) => `${name} respondeu ao pedido de desfazer na sala ${code}.`,
     pushRematch: (name, code) => `${name} começou uma revanche na sala ${code}.`,
+    pushGameOver: (text, code) => `${text} na sala ${code}. Toque para ver a análise da partida.`,
     tipMove: (mover, from, to, san, next) => `Dica rápida: ${mover} jogou ${from} → ${to} (${san}). ${next}, procure xeques, capturas e ameaças.`,
     tipHint: (from, to, san) => `Dica rápida: tente ${from} → ${to} (${san}). Procure xeques, capturas e desenvolvimento seguro.`,
     tipHintNone: "Dica rápida: não há jogadas legais nesta posição.",
@@ -106,7 +108,7 @@ const uiCopy: Record<AppLang, {
     createCoach: "Comparte el código de la sala (o toca Compartir). Los colores se eligen al azar cuando tu pareja se una — las Blancas empiezan. Consejo: hagan FaceTime mientras juegan.",
     joinCoach: (white, black) => `Los dos están listos. ${white} juega con Blancas y mueve primero. ${black} juega con Negras. Toca una pieza blanca para ver a dónde puede ir.`,
     rematchCoach: "Revancha empezada. Mismos colores. Las Blancas mueven primero. Objetivo: dar jaque mate.",
-    pushJoined: (name, code) => `${name} entró en la sala ${code}. Es tu turno.`,
+    pushJoined: (name, code, creatorMovesFirst) => `${name} entró en la sala ${code}. ${creatorMovesFirst ? "Es tu turno." : `${name} empieza.`}`,
     pushYourMoveTitle: "Tu turno",
     pushYourTurn: (name, san, code) => san
       ? `${name} movió ${san}. Es tu turno en la sala ${code}.`
@@ -116,6 +118,7 @@ const uiCopy: Record<AppLang, {
     pushDrawAnswer: (name, code) => `${name} respondió a tu oferta de tablas en la sala ${code}.`,
     pushUndoAnswer: (name, code) => `${name} respondió a tu pedido de deshacer en la sala ${code}.`,
     pushRematch: (name, code) => `${name} empezó una revancha en la sala ${code}.`,
+    pushGameOver: (text, code) => `${text} en la sala ${code}. Toca para ver el análisis de la partida.`,
     tipMove: (mover, from, to, san, next) => `Consejo rápido: ${mover} jugó ${from} → ${to} (${san}). ${next}, busca jaques, capturas y amenazas.`,
     tipHint: (from, to, san) => `Consejo rápido: prueba ${from} → ${to} (${san}). Busca jaques, capturas y desarrollo seguro.`,
     tipHintNone: "Consejo rápido: no hay jugadas legales en esta posición.",
@@ -124,7 +127,11 @@ const uiCopy: Record<AppLang, {
 };
 
 
+type EndReason = "checkmate" | "stalemate" | "repetition" | "material" | "fifty_moves" | "agreement" | "resignation";
+
 type Game = {
+  round?: number;
+  end_reason?: EndReason | null;
   id: string;
   room_code: string;
   white_name: string;
@@ -142,8 +149,15 @@ type Game = {
   move_count?: number;
   move_history?: MoveReviewEntry[];
   review?: MatchReview | null;
-  draw_offer_by?: string | null;
-  undo_offer_by?: string | null;
+  draw_offer_by?: "white" | "black" | null;
+  undo_offer_by?: "white" | "black" | null;
+  last_nudge?: NudgeEvent | null;
+  white_nudge_count?: number;
+  black_nudge_count?: number;
+  white_last_nudge_at?: string | null;
+  black_last_nudge_at?: string | null;
+  white_last_seen?: string | null;
+  black_last_seen?: string | null;
   white_hints_used?: number;
   black_hints_used?: number;
   hints_day?: string;
@@ -311,43 +325,61 @@ async function sendApns(deviceToken: string, payload: Record<string, unknown>, c
 }
 
 type PushOptions = {
-  title?: string;
-  badge?: number;
   requiresTurnAlerts?: boolean;
+  nudgeId?: string;
 };
+
+type PushFormatter = (lang: AppLang) => string | { title: string; body: string };
+
+export function formatAlert(format: PushFormatter, language: unknown): { title: string; body: string } | null {
+  const lang = normalizeLanguage(language);
+  try {
+    const alert = format(lang);
+    return typeof alert === "string" ? { title: "Chess Duo", body: alert } : alert;
+  } catch {
+    if (lang !== "en") return formatAlert(format, "en");
+    return null;
+  }
+}
 
 // Shared delivery for every game push (turn, nudge, offers). Keeps sound, thread, and deep link consistent.
 async function pushToColor(
   game: Game,
   color: "white" | "black",
   kind: string,
-  alert: string,
+  format: PushFormatter,
   options: PushOptions = {},
 ) {
-  if (!pushConfigured) return;
+  if (!pushConfigured) return false;
   const hash = color === "white" ? game.white_token_hash : game.black_token_hash;
-  if (!hash) return;
+  if (!hash) return false;
   const query = new URLSearchParams({
     player_token_hash: `eq.${hash}`,
-    select: "apns_token",
+    select: "apns_token,language",
   });
   if (options.requiresTurnAlerts) {
     query.set("turn_alerts_enabled", "eq.true");
   }
+  let attempted = false;
   try {
     const rows = await database(`push_tokens?${query}`);
     for (const row of rows ?? []) {
+      const alert = formatAlert(format, row.language);
+      if (!alert || !row.apns_token) continue;
+      attempted = true;
       await sendApns(
-        String(row.apns_token ?? ""),
+        String(row.apns_token),
         {
           aps: {
-            alert: { title: options.title ?? "Chess Duo", body: alert },
-            badge: options.badge ?? 1,
+            alert,
+            badge: 1,
             sound: "default",
             "thread-id": game.room_code,
+            ...(options.nudgeId ? { category: "NUDGE" } : {}),
           },
           roomCode: game.room_code,
           kind,
+          nudgeId: options.nudgeId,
           url: `chessduo://room/${game.room_code}`,
         },
         `${game.room_code}-${kind}`,
@@ -356,17 +388,18 @@ async function pushToColor(
   } catch (error) {
     console.error("pushToColor failed", error);
   }
+  return attempted;
 }
 
 async function pushToOpponent(
   game: Game,
   color: string,
   kind: string,
-  alert: string,
+  format: PushFormatter,
   options: PushOptions = {},
 ) {
   if (color !== "white" && color !== "black") return;
-  await pushToColor(game, color === "white" ? "black" : "white", kind, alert, options);
+  await pushToColor(game, color === "white" ? "black" : "white", kind, format, options);
 }
 
 // Berth stops a function as soon as it returns, so background work (pushes, the AI
@@ -407,6 +440,9 @@ async function registerPush(body: Record<string, unknown>) {
   const hash = await hashToken(token);
   const roomCode = String(body.roomCode ?? "").trim().toUpperCase() || null;
   const row: Record<string, unknown> = { player_token_hash: hash, room_code: roomCode, apns_token: apnsToken.toLowerCase(), updated_at: new Date().toISOString() };
+  if (body.language !== undefined) {
+    row.language = body.language == null ? null : normalizeLanguage(body.language);
+  }
   // Only write the toggle when the client sends it, so older builds never reset a user's choice.
   if (body.turnAlerts !== undefined) {
     row.turn_alerts_enabled = body.turnAlerts === true;
@@ -1226,14 +1262,20 @@ function displayQuizForLanguage(game: Game, lang: AppLang) {
 
 async function archiveMatch(game: Game) {
   if (!["white_won", "black_won", "draw"].includes(game.status)) return;
-  const history = Array.isArray(game.move_history) ? game.move_history : [];
-  const review = game.review ?? buildMatchReview(history, game.white_name, game.black_name);
+  const round = game.round ?? 1;
   try {
+    const query = new URLSearchParams({
+      game_id: `eq.${game.id}`, round: `eq.${round}`, select: "id", limit: "1",
+    });
+    if ((await database(`match_archives?${query}`))?.length) return;
+    const history = Array.isArray(game.move_history) ? game.move_history : [];
+    const review = game.review ?? buildMatchReview(history, game.white_name, game.black_name);
     await database("match_archives", {
       method: "POST",
       headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
       body: JSON.stringify({
         game_id: game.id,
+        round,
         room_code: game.room_code,
         white_name: game.white_name,
         black_name: game.black_name,
@@ -1247,13 +1289,74 @@ async function archiveMatch(game: Game) {
       }),
     });
   } catch (error) {
+    // A concurrent finish/rematch may have won the unique (game_id, round) insert.
+    if (error instanceof HttpError && error.status === 409) return;
     console.error("archiveMatch failed", error);
   }
 }
 
-function fenFromHistory(entries: MoveReviewEntry[]) {
+// Position.repetitionKey uses the first four FEN fields. Swift records the
+// target of every double pawn push, even when chess.js omits it from the FEN.
+function repetitionKey(fen: string, move?: Move) {
+  const fields = fen.split(" ", 4);
+  if (move?.isBigPawn()) fields[3] = move.from[0] + (move.color === "w" ? "3" : "6");
+  return fields.join(" ");
+}
+
+function replayHistory(fen: string, entries: Pick<MoveReviewEntry, "san">[]) {
   const chess = new Chess();
-  for (const entry of entries) {
+  const counts = new Map([[repetitionKey(chess.fen()), 1]]);
+  try {
+    for (const entry of entries) {
+      if (typeof entry.san !== "string") return null;
+      const move = chess.move(entry.san, { strict: true });
+      const key = repetitionKey(move.after, move);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  } catch {
+    return null;
+  }
+  return chess.fen() === fen ? { chess, counts } : null;
+}
+
+function automaticEndReason(chess: Chess, repetitions: number): EndReason | null {
+  if (chess.isCheckmate()) return "checkmate";
+  if (chess.isStalemate()) return "stalemate";
+  if (chess.isInsufficientMaterial()) return "material";
+  if (chess.isDrawByFiftyMoves()) return "fifty_moves";
+  // ChessGame.canClaimDraw allows three, but refreshAutomaticResult requires five.
+  if (repetitions >= 5) return "repetition";
+  return null;
+}
+
+export function playFromHistory(
+  fen: string,
+  history: Pick<MoveReviewEntry, "san">[],
+  request: { from: string; to: string; promotion: string },
+) {
+  const replay = replayHistory(fen, history);
+  // Older games may have incomplete history. Their saved board is authoritative.
+  const chess = replay?.chess ?? new Chess(fen);
+  let played;
+  try {
+    played = chess.move(request);
+  } catch {
+    throw new HttpError("That move is not allowed. Pieces can only go to the highlighted squares.");
+  }
+  const repetitions = 1 + (replay?.counts.get(repetitionKey(played.after, played)) ?? 0);
+  return { chess, played, endReason: automaticEndReason(chess, repetitions) };
+}
+
+export function fenAfterUndo(fen: string, entries: Pick<MoveReviewEntry, "san" | "from" | "to">[]) {
+  const replay = replayHistory(fen, entries);
+  if (replay) {
+    replay.chess.undo();
+    return replay.chess.fen();
+  }
+
+  // Retain the coordinate-based undo for legacy histories that cannot be verified.
+  const chess = new Chess();
+  for (const entry of entries.slice(0, -1)) {
     try {
       chess.move({
         from: String(entry.from),
@@ -1382,6 +1485,8 @@ function publicGame(game: Game, color: string, lang: AppLang = "en") {
     coachSource: displayCoach.source,
     coachHistory: displayCoachHistory(game, lang),
     version: game.version,
+    round: game.round ?? 1,
+    endReason: game.end_reason ?? null,
     moveCount: game.move_count ?? 0,
     gameOver: !["waiting", "active"].includes(game.status),
     isCheck: chess.inCheck(),
@@ -1582,7 +1687,7 @@ async function join(body: Record<string, unknown>) {
     suggested_hint: null,
   });
   const creatorColor = joinerIsWhite ? "black" : "white";
-  schedulePush(pushToColor(updated, creatorColor, "joined", uiCopy[lang].pushJoined(joiner, game.room_code)));
+  schedulePush(pushToColor(updated, creatorColor, "joined", (recipient) => uiCopy[recipient].pushJoined(joiner, game.room_code, !joinerIsWhite)));
   return {
     ...publicGame(updated, joinerIsWhite ? "white" : "black", lang),
     playerToken: token,
@@ -1663,27 +1768,17 @@ async function applyPlayedMove(
     : precisionForMove(chessBefore, { from, to });
   const label = precisionLabel(precision);
 
-  const chess = new Chess(game.fen);
-  let played;
-  try {
-    played = chess.move({
-      from,
-      to,
-      promotion: String(request.promotion ?? "q").toLowerCase(),
-    });
-  } catch {
-    throw new HttpError("That move is not allowed. Pieces can only go to the highlighted squares.");
-  }
-  if (!played) throw new HttpError("That move is not allowed. Pieces can only go to the highlighted squares.");
-
-  const status = chess.isCheckmate()
-    ? color === "white" ? "white_won" : "black_won"
-    : chess.isDraw()
-    ? "draw"
-    : "active";
-  const moveCount = (game.move_count ?? 0) + 1;
-  const playerName = color === "white" ? game.white_name : game.black_name;
   const history = Array.isArray(game.move_history) ? [...game.move_history] : [];
+  const { chess, played, endReason } = playFromHistory(game.fen, history, {
+    from,
+    to,
+    promotion: String(request.promotion ?? "q").toLowerCase(),
+  });
+  const status = endReason === "checkmate"
+    ? color === "white" ? "white_won" : "black_won"
+    : endReason ? "draw" : "active";
+  const moveCount = (game.move_count ?? 0) + 1;
+  const playerName = color === "white" ? game.white_name : game.black_name ?? "Black";
   history.push({
     from: played.from,
     to: played.to,
@@ -1763,7 +1858,7 @@ async function applyPlayedMove(
   if (played.captured) {
     text = L.capture(playerName, played.to.toUpperCase()) + text;
   }
-  if (chess.isCheckmate()) {
+  if (endReason === "checkmate") {
     text = L.mate(playerName) + text;
   } else if (chess.inCheck()) {
     text = L.check + text;
@@ -1778,6 +1873,7 @@ async function applyPlayedMove(
   const updated = await updateGame(game, {
     fen: chess.fen(),
     status,
+    end_reason: endReason,
     coach_text: text,
     coach_source: coach.source,
     coach_history: historyPush(game, text, coach.source),
@@ -1815,12 +1911,16 @@ async function applyPlayedMove(
       updated,
       color,
       "turn",
-      uiCopy[lang].pushYourTurn(moverName, String(played.san ?? ""), updated.room_code),
-      { title: uiCopy[lang].pushYourMoveTitle, requiresTurnAlerts: true },
+      (recipient) => ({
+        title: uiCopy[recipient].pushYourMoveTitle,
+        body: uiCopy[recipient].pushYourTurn(moverName, played.san, updated.room_code),
+      }),
+      { requiresTurnAlerts: true },
     ));
   } else {
-    const result = resultText(status, lang) ?? "Game over";
-    schedulePush(pushToOpponent(updated, color, "gameover", uiCopy[lang].pushGameOver(result, updated.room_code)));
+    schedulePush(pushToOpponent(updated, color, "gameover", (recipient) =>
+      uiCopy[recipient].pushGameOver(resultText(status, recipient) ?? "Game over", updated.room_code)
+    ));
   }
   return publicGame(updated, color, lang);
 }
@@ -1934,6 +2034,7 @@ async function resign(body: Record<string, unknown>) {
   );
   const updated = await updateGame(game, {
     status: `${winner}_won`,
+    end_reason: "resignation",
     coach_text: coachText,
     coach_source: "quick",
     coach_history: historyPush(game, coachText, "quick"),
@@ -1966,7 +2067,7 @@ async function offerDraw(body: Record<string, unknown>) {
     coach_source: "quick",
     coach_history: historyPush(game, coachText, "quick"),
   });
-  schedulePush(pushToOpponent(updated, color, "drawoffer", uiCopy[lang].pushDrawOffer(name, updated.room_code)));
+  schedulePush(pushToOpponent(updated, color, "drawoffer", (recipient) => uiCopy[recipient].pushDrawOffer(name, updated.room_code)));
   return publicGame(updated, color, lang);
 }
 
@@ -1979,7 +2080,7 @@ async function respondDraw(body: Record<string, unknown>) {
   if (!offer || offer === color) throw new HttpError("There is no draw offer to answer");
   const accept = body.accept === true || String(body.accept ?? "").toLowerCase() === "true";
   const copy = endGameCopy(lang);
-  const offererName = offer === "white" ? game.white_name : game.black_name ?? "Black";
+  const answererName = color === "white" ? game.white_name : game.black_name ?? "Black";
   if (!accept) {
     const name = color === "white" ? game.white_name : game.black_name ?? "Black";
     const coachText = copy.drawDeclined(name);
@@ -1989,7 +2090,7 @@ async function respondDraw(body: Record<string, unknown>) {
       coach_source: "quick",
       coach_history: historyPush(game, coachText, "quick"),
     });
-    schedulePush(pushToColor(updated, offer, "drawanswer", uiCopy[lang].pushDrawAnswer(offererName, updated.room_code)));
+    schedulePush(pushToColor(updated, offer, "drawanswer", (recipient) => uiCopy[recipient].pushDrawAnswer(answererName, updated.room_code)));
     return publicGame(updated, color, lang);
   }
   const history = Array.isArray(game.move_history) ? game.move_history : [];
@@ -2002,6 +2103,7 @@ async function respondDraw(body: Record<string, unknown>) {
   );
   const updated = await updateGame(game, {
     status: "draw",
+    end_reason: "agreement",
     coach_text: coachText,
     coach_source: "quick",
     coach_history: historyPush(game, coachText, "quick"),
@@ -2012,7 +2114,7 @@ async function respondDraw(body: Record<string, unknown>) {
     draw_offer_by: null,
     undo_offer_by: null,
   });
-  schedulePush(pushToColor(updated, offer, "drawanswer", uiCopy[lang].pushDrawAnswer(offererName, updated.room_code)));
+  schedulePush(pushToColor(updated, offer, "drawanswer", (recipient) => uiCopy[recipient].pushDrawAnswer(answererName, updated.room_code)));
   await archiveMatch(updated);
   return publicGame(updated, color, lang);
 }
@@ -2036,7 +2138,7 @@ async function offerUndo(body: Record<string, unknown>) {
     coach_source: "quick",
     coach_history: historyPush(game, coachText, "quick"),
   });
-  schedulePush(pushToOpponent(updated, color, "undooffer", uiCopy[lang].pushUndoOffer(name, updated.room_code)));
+  schedulePush(pushToOpponent(updated, color, "undooffer", (recipient) => uiCopy[recipient].pushUndoOffer(name, updated.room_code)));
   return publicGame(updated, color, lang);
 }
 
@@ -2050,7 +2152,7 @@ async function respondUndo(body: Record<string, unknown>) {
   const accept = body.accept === true || String(body.accept ?? "").toLowerCase() === "true";
   const copy = endGameCopy(lang);
   const name = color === "white" ? game.white_name : game.black_name ?? "Black";
-  const offererName = offer === "white" ? game.white_name : game.black_name ?? "Black";
+  const answererName = color === "white" ? game.white_name : game.black_name ?? "Black";
   if (!accept) {
     const coachText = copy.undoDeclined(name);
     const updated = await updateGame(game, {
@@ -2059,14 +2161,13 @@ async function respondUndo(body: Record<string, unknown>) {
       coach_source: "quick",
       coach_history: historyPush(game, coachText, "quick"),
     });
-    schedulePush(pushToColor(updated, offer, "undoanswer", uiCopy[lang].pushUndoAnswer(offererName, updated.room_code)));
+    schedulePush(pushToColor(updated, offer, "undoanswer", (recipient) => uiCopy[recipient].pushUndoAnswer(answererName, updated.room_code)));
     return publicGame(updated, color, lang);
   }
   const history = Array.isArray(game.move_history) ? [...game.move_history] : [];
   if (!history.length) throw new HttpError("Nothing to undo yet");
+  const fen = fenAfterUndo(game.fen, history);
   history.pop();
-  const fen = fenFromHistory(history);
-  const chess = new Chess(fen);
   const last = history.length ? history[history.length - 1] : null;
   const coachText = copy.undoAccepted(name);
   const updated = await updateGame(game, {
@@ -2095,7 +2196,7 @@ async function respondUndo(body: Record<string, unknown>) {
     undo_offer_by: null,
     draw_offer_by: null,
   });
-  schedulePush(pushToColor(updated, offer, "undoanswer", uiCopy[lang].pushUndoAnswer(offererName, updated.room_code)));
+  schedulePush(pushToColor(updated, offer, "undoanswer", (recipient) => uiCopy[recipient].pushUndoAnswer(answererName, updated.room_code)));
   return publicGame(updated, color, lang);
 }
 
@@ -2104,12 +2205,13 @@ async function listArchives(body: Record<string, unknown>) {
   if (!token) throw new HttpError("Missing player token", 401);
   const hash = await hashToken(token);
   const rows = await archivesForPlayer(hash, {
-    select: "id,room_code,white_name,black_name,status,move_count,review,ended_at,move_history",
+    select: "id,room_code,round,white_name,black_name,status,move_count,review,ended_at,move_history",
   }, 40);
   return {
     archives: (rows ?? []).map((row: Record<string, unknown>) => ({
       id: row.id,
       roomCode: row.room_code,
+      round: row.round ?? null,
       whiteName: row.white_name,
       blackName: row.black_name,
       status: row.status,
@@ -2134,6 +2236,7 @@ async function getArchive(body: Record<string, unknown>) {
   return {
     id: row.id,
     roomCode: row.room_code,
+    round: row.round ?? null,
     whiteName: row.white_name,
     blackName: row.black_name,
     status: row.status,
@@ -2158,6 +2261,13 @@ async function rematch(body: Record<string, unknown>) {
   const updated = await updateGame(game, {
     fen: new Chess().fen(),
     status: "active",
+    round: (game.round ?? 1) + 1,
+    end_reason: null,
+    last_nudge: null,
+    white_nudge_count: 0,
+    black_nudge_count: 0,
+    white_last_nudge_at: null,
+    black_last_nudge_at: null,
     coach_text: coachText,
     coach_source: "quick",
     coach_history: historyPush(game, coachText, "quick"),
@@ -2171,8 +2281,8 @@ async function rematch(body: Record<string, unknown>) {
     undo_offer_by: null,
   });
   const opponentColor: "white" | "black" = color === "white" ? "black" : "white";
-  const opponentName = color === "white" ? game.black_name ?? "Black" : game.white_name;
-  schedulePush(pushToOpponent(updated, color, "rematch", uiCopy[lang].pushRematch(opponentName, updated.room_code)));
+  const starterName = color === "white" ? game.white_name : game.black_name ?? "Black";
+  schedulePush(pushToOpponent(updated, color, "rematch", (recipient) => uiCopy[recipient].pushRematch(starterName, updated.room_code)));
   return publicGame(updated, color, lang);
 }
 
@@ -2256,58 +2366,20 @@ async function touchPresence(game: Game, color: string) {
   }
 }
 
-async function tokensForColor(game: Game, color: "white" | "black") {
-  const hash = color === "white" ? game.white_token_hash : game.black_token_hash;
-  if (!hash) return [];
-  const query = new URLSearchParams({
-    player_token_hash: `eq.${hash}`,
-    select: "apns_token",
-  });
-  try {
-    const rows = await database(`push_tokens?${query}`);
-    return (rows ?? []).map((row: { apns_token?: string }) => String(row.apns_token ?? "")).filter(Boolean);
-  } catch (error) {
-    console.error("tokensForColor failed", error);
-    return [];
-  }
-}
-
-async function sendNudgePush(game: Game, toColor: "white" | "black", title: string, body: string, nudgeId: string) {
-  if (!pushConfigured) return;
-  const tokens = await tokensForColor(game, toColor);
-  for (const deviceToken of tokens) {
-    await sendApns(
-      deviceToken,
-      {
-        aps: {
-          alert: { title, body },
-          badge: 1,
-          sound: "default",
-          "thread-id": game.room_code,
-          category: "NUDGE",
-        },
-        roomCode: game.room_code,
-        kind: "nudge",
-        nudgeId,
-        url: `chessduo://room/${game.room_code}`,
-      },
-      `${game.room_code}-nudge`,
-    );
-  }
-}
-
 async function persistNudge(game: Game, color: "white" | "black", event: NudgeEvent, count: number) {
   const at = event.createdAt;
   const changes = color === "white"
     ? { last_nudge: event, white_last_nudge_at: at, white_nudge_count: count }
     : { last_nudge: event, black_last_nudge_at: at, black_nudge_count: count };
-  const query = new URLSearchParams({ id: `eq.${game.id}`, select: "*" });
+  // A delayed nudge must not overwrite a rematch reset.
+  const query = new URLSearchParams({ id: `eq.${game.id}`, version: `eq.${game.version}`, select: "*" });
   const rows = await database(`games?${query}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json", Prefer: "return=representation" },
     body: JSON.stringify(changes),
   });
-  return (rows?.[0] ?? { ...game, ...changes }) as Game;
+  if (!rows?.length) throw new HttpError("Game changed; refresh and try again", 409);
+  return rows[0] as Game;
 }
 
 async function nudge(body: Record<string, unknown>) {
@@ -2338,18 +2410,12 @@ async function nudge(body: Record<string, unknown>) {
     createdAt: new Date().toISOString(),
   };
   const updated = await persistNudge(game, color, event, used + 1);
-  const tokens = await tokensForColor(updated, toColor);
-  let delivered: "apns" | "no_push" = "no_push";
-  if (pushConfigured && tokens.length > 0) {
-    const copy = nudgePushCopy(lang, toName, fromName);
-    await sendNudgePush(updated, toColor, copy.title, copy.body, event.id);
-    delivered = "apns";
-  }
+  const attempted = await pushToColor(updated, toColor, "nudge",
+    (recipient) => nudgePushCopy(recipient, toName, fromName), { nudgeId: event.id });
+  const delivered = attempted ? "apns" : "no_push";
   return {
     ...publicGame(updated, color, lang),
     delivered,
-    nudge: incomingNudge(updated, color),
-    ...nudgePublicFields(updated, color),
   };
 }
 

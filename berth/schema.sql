@@ -24,3 +24,13 @@ create index if not exists game_records_owner_updated on game_records (owner_id,
 
 -- games.creator_color text null: 'white' | 'black' | 'random', sent by apps from 2.3 on (2026-12-22).
 -- Null means an older app, which cannot follow a color swap, so its creator always plays White.
+
+-- 2.3 game state. Apply before deploying game.ts. Historical archives have no known round.
+alter table games add column if not exists round integer not null default 1;
+alter table games add column if not exists end_reason text;
+alter table match_archives add column if not exists round integer;
+alter table push_tokens add column if not exists language text;
+
+-- A finish and a rematch can both pass the archive lookup before either inserts.
+create unique index if not exists match_archives_game_round
+  on match_archives (game_id, round) where round is not null;
