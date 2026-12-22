@@ -116,7 +116,15 @@ private struct LocalGameScreen: View {
             .sheet(isPresented: Binding(get: { shareItems != nil }, set: { if !$0 { shareItems = nil } })) {
                 if let items = shareItems { ShareSheet(items: items) }
             }
-            .sheet(isPresented: $showSettings) { NavigationStack { SettingsView() } }
+            .sheet(isPresented: $showSettings) {
+                NavigationStack {
+                    SettingsView().toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(L10n.t("settings.done")) { showSettings = false }.accessibilityIdentifier("settings.done")
+                        }
+                    }
+                }
+            }
             .onChange(of: settings.showLegalMoves) { _, _ in session.refreshInteraction() }
             .onChange(of: settings.highlightLastMove) { _, _ in session.refreshInteraction() }
             .onChange(of: settings.highlightThreats) { _, _ in session.refreshInteraction() }

@@ -198,6 +198,32 @@ final class ChessDuoUITests: XCTestCase {
         tapButton("Close")
     }
 
+    /// Changing the language from a game's settings used to rebuild the whole app and close the game.
+    func testLanguageChangeKeepsGame() {
+        app.terminate()
+        app.launchEnvironment["CHESSDUO_SCREEN"] = "local"
+        app.launch()
+        waitForGameScreen("Black to move")
+        XCTAssertEqual(moveCount(), 9)
+        func pick(_ language: String, settings: String) {
+            openGameMenu()
+            tapButton(settings)
+            let picker = app.buttons["settings.language"].firstMatch
+            for _ in 0..<4 where !(picker.exists && picker.isHittable) { app.swipeUp() }
+            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            picker.tap()
+            tapButton(language)
+            tapButton("settings.done")
+            sleep(1)
+        }
+        pick("Português", settings: "Settings")
+        XCTAssertEqual(moveCount(), 9, "the game closed when the language changed")
+        XCTAssertFalse(app.staticTexts["Black to move"].exists, "the game screen kept the old language")
+        pick("English", settings: "Ajustes")
+        XCTAssertTrue(app.staticTexts["Black to move"].waitForExistence(timeout: 5))
+        XCTAssertEqual(moveCount(), 9)
+    }
+
     func testPromotionSheet() {
         app.terminate()
         app.launchEnvironment["CHESSDUO_SCREEN"] = "analysis"

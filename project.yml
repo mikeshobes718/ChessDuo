@@ -26,8 +26,8 @@ targets:
         ACCOUNT_API_URL: "https://api.atberth.com/v1/apps/chessduo"
         GOOGLE_IOS_CLIENT_ID: "GOOGLE_CLIENT_ID_PENDING"
         CFBundleDisplayName: "Chess Duo"
-        CFBundleShortVersionString: "2.2"
-        CFBundleVersion: "43"
+        CFBundleShortVersionString: "2.3"
+        CFBundleVersion: "47"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
           UIColorName: LaunchBackground
@@ -54,8 +54,8 @@ targets:
         PRODUCT_NAME: ChessDuo
         DEVELOPMENT_TEAM: N7LRRN2YGY
         CODE_SIGN_STYLE: Automatic
-        MARKETING_VERSION: "2.2"
-        CURRENT_PROJECT_VERSION: 43
+        MARKETING_VERSION: "2.3"
+        CURRENT_PROJECT_VERSION: 47
         CODE_SIGN_ENTITLEMENTS: ChessDuo/ChessDuo.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_STRICT_CONCURRENCY: minimal

@@ -18,6 +18,9 @@ struct RootView: View {
                 onStartLocal: { session in activeLocal = session },
                 onOpenOnline: { code in lobbyPrefillCode = code; onlineLobbyPresented = true }
             )
+            // Rebuild only the home screen for a new language. Rebuilding the whole root closed an
+            // open game when the language was changed from its settings sheet.
+            .id(settings.languageTick)
             .navigationDestination(for: HomeRoute.self) { route in
                 switch route {
                 case .puzzles: PuzzleView()

@@ -26,7 +26,6 @@ struct ChessDuoApp: App {
                 .environmentObject(cloud)
                 .preferredColorScheme(settings.appearance.colorScheme)
                 .tint(Duo.accent)
-                .id(settings.languageTick)
                 .onOpenURL { url in router.handle(url: url) }
         }
         .onChange(of: scenePhase) { _, phase in

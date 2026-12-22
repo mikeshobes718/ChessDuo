@@ -8,12 +8,14 @@ struct ChessBoardContainer: View {
     var onTap: (Square) -> Void
     var onDrop: ((Square, Square) -> Void)? = nil
     @EnvironmentObject private var settings: AppSettings
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var cameraMoved = false
     @State private var cameraResetToken = 0
 
     var body: some View {
         ZStack {
-            if use3D {
+            // The 3D board can't be read by VoiceOver, so it always gets the 2D one.
+            if use3D && !voiceOver {
                 Board3DView(
                     position: position,
                     interaction: interaction,

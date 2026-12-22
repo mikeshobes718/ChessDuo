@@ -38,6 +38,10 @@ struct Board3DView: UIViewRepresentable {
         let doubleTap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
         view.addGestureRecognizer(doubleTap)
+        // Waiting for a possible second tap delays every move, so this is only on while the camera
+        // is away from its default angle.
+        doubleTap.isEnabled = false
+        coordinator.doubleTap = doubleTap
         tap.require(toFail: doubleTap)
         coordinator.onCameraMovedChange = onCameraMovedChange
         coordinator.lastResetToken = resetToken
@@ -84,7 +88,9 @@ struct Board3DView: UIViewRepresentable {
         private var pieceNodes: [Int: SCNNode] = [:]   // square index -> node
         private var pieceKinds: [Int: Piece] = [:]
         private var highlightNodes: [SCNNode] = []
+        weak var doubleTap: UITapGestureRecognizer?
         private var lastPositionFEN = ""
+        private var lastInteraction: BoardInteraction?
         private static let defaultDistance: Double = 13.8
         private var yaw: Double = 0
         private var elevation: Double = 50
@@ -135,10 +141,13 @@ struct Board3DView: UIViewRepresentable {
                 }
             }
 
-            // Coordinates on the frame
-            for i in 0..<8 {
-                addLabel("abcdefgh"[String.Index(utf16Offset: i, in: "abcdefgh")].uppercased(), at: SCNVector3(Float(i) - 3.5, 0.02, 4.35))
+            // Coordinates on the frame,
+            // on both sides, each facing its own player.
+            for (i, file) in "ABCDEFGH".enumerated() {
+                addLabel(String(file), at: SCNVector3(Float(i) - 3.5, 0.02, 4.35))
                 addLabel("\(i + 1)", at: SCNVector3(-4.35, 0.02, 3.5 - Float(i)))
+                addLabel(String(file), at: SCNVector3(Float(i) - 3.5, 0.02, -4.35), facingBlack: true)
+                addLabel("\(i + 1)", at: SCNVector3(4.35, 0.02, 3.5 - Float(i)), facingBlack: true)
             }
 
             // Camera rig
@@ -187,7 +196,7 @@ struct Board3DView: UIViewRepresentable {
             updateCamera(animated: false)
         }
 
-        private func addLabel(_ text: String, at pos: SCNVector3) {
+        private func addLabel(_ text: String, at pos: SCNVector3, facingBlack: Bool = false) {
             let t = SCNText(string: text, extrusionDepth: 0.01)
             t.font = UIFont.systemFont(ofSize: 0.30, weight: .bold)
             t.flatness = 0.2
@@ -198,7 +207,7 @@ struct Board3DView: UIViewRepresentable {
             let (minB, maxB) = node.boundingBox
             node.pivot = SCNMatrix4MakeTranslation((maxB.x - minB.x) / 2 + minB.x, (maxB.y - minB.y) / 2 + minB.y, 0)
             node.position = pos
-            node.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
+            node.eulerAngles = SCNVector3(-Float.pi / 2, 0, facingBlack ? Float.pi : 0)
             boardRoot.addChildNode(node)
         }
 
@@ -231,6 +240,7 @@ struct Board3DView: UIViewRepresentable {
             let moved = isCameraMoved
             guard moved != reportedMoved else { return }
             reportedMoved = moved
+            doubleTap?.isEnabled = moved
             // resetCamera() runs from updateUIView, so hand the flag back on the next tick:
             // mutating SwiftUI state inside a view-update pass is undefined and gets dropped.
             let notify = onCameraMovedChange
@@ -275,6 +285,8 @@ struct Board3DView: UIViewRepresentable {
             let t = g.translation(in: g.view)
             g.setTranslation(.zero, in: g.view)
             yaw -= Double(t.x) * 0.008
+            // Stay within half a turn of home so a reset doesn't unwind every lap around the board.
+            yaw = defaultYaw + remainder(yaw - defaultYaw, 2 * .pi)
             elevation = min(85, max(20, elevation + Double(t.y) * 0.25))
             updateCamera(animated: false)
             reportCameraMoved()
@@ -351,16 +363,16 @@ struct Board3DView: UIViewRepresentable {
                 node.runAction(fade)
                 pieceNodes.removeValue(forKey: idx)
             }
-            for move in moves {
-                guard let node = pieceNodes[move.from] else { continue }
-                pieceNodes.removeValue(forKey: move.from)
-                if let existing = pieceNodes[move.to] {
-                    existing.name = nil
-                    existing.runAction(SCNAction.sequence([SCNAction.fadeOut(duration: duration), SCNAction.removeFromParentNode()]))
-                }
-                pieceNodes[move.to] = node
-                node.name = "piece\(move.to)"
-                let target = worldPosition(for: Square(move.to), y: 0.08)
+            // Lift every moving piece off the map before placing any: when one step undoes two moves,
+            // a piece can land on a square that another one is only now leaving.
+            let sliding = moves.compactMap { move in pieceNodes.removeValue(forKey: move.from).map { (node: $0, to: move.to) } }
+            for (node, to) in sliding {
+                pieceNodes[to] = node
+                node.name = "piece\(to)"
+                // A new move can start before the last animation ends.
+                node.removeAllActions()
+                node.opacity = 1
+                let target = worldPosition(for: Square(to), y: 0.08)
                 if animated {
                     let lift = SCNAction.move(by: SCNVector3(0, 0.5, 0), duration: duration * 0.4)
                     let slide = SCNAction.move(to: SCNVector3(target.x, target.y + 0.5, target.z), duration: duration * 0.6)
@@ -485,6 +497,9 @@ struct Board3DView: UIViewRepresentable {
         // MARK: Highlights
 
         func applyHighlights(_ interaction: BoardInteraction) {
+            // The clock refreshes this view several times a second; only rebuild when something changed.
+            guard interaction != lastInteraction else { return }
+            lastInteraction = interaction
             highlightNodes.forEach { $0.removeFromParentNode() }
             highlightNodes.removeAll()
             func plate(_ sq: Square, color: UIColor, height: Float = 0.085, inset: CGFloat = 0.0) {

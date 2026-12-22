@@ -93,6 +93,8 @@ final class OnlineSession: ObservableObject {
     var turnText: String {
         if isWaiting { return L10n.t("lobby.waiting") }
         if isFinished { return resultText ?? L10n.t("game.gameOver") }
+        // The move is on the board but the server hasn't confirmed it: it's no longer our turn.
+        if optimisticPosition != nil { return L10n.t("game.waiting", opponentName) }
         if isCheck {
             if turn == myColor { return L10n.t("game.checkYou") }
             return L10n.t("game.checkThem", name(for: turn))
@@ -622,6 +624,9 @@ final class OnlineSession: ObservableObject {
                 guard merge(response) else { return }
                 if let success { presentToast(success, style: .success) }
             } catch {
+                // Usually the other player acted first (both tapped Rematch, say). Catch up right
+                // away, and stay quiet if that already gave us the new round.
+                if !closed, let snapshot = try? await api.state(info) { merge(snapshot) }
                 guard !closed, round == requestedRound else { return }
                 presentToast(error.localizedDescription, style: .error)
                 Feedback.shared.play(.error)

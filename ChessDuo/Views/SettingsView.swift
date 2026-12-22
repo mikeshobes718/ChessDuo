@@ -62,6 +62,7 @@ struct SettingsView: View {
             Section(L10n.t("settings.profile")) {
                 TextField(L10n.t("settings.name"), text: $settings.playerName).textInputAutocapitalization(.words)
                 Picker(L10n.t("settings.language"), selection: $settings.language) { ForEach(AppLanguage.allCases) { Text($0.title).tag($0) } }
+                    .accessibilityIdentifier("settings.language")
                 Picker(L10n.t("settings.appearance"), selection: $settings.appearance) { ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
             }
 

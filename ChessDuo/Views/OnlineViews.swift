@@ -273,7 +273,15 @@ struct OnlineGameView: View {
             }
             .sheet(isPresented: $showCoachHistory) { coachHistorySheet }
             .sheet(isPresented: Binding(get: { shareItems != nil }, set: { if !$0 { shareItems = nil } })) { if let items = shareItems { ShareSheet(items: items) } }
-            .sheet(isPresented: $showSettings) { NavigationStack { SettingsView() } }
+            .sheet(isPresented: $showSettings) {
+                NavigationStack {
+                    SettingsView().toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(L10n.t("settings.done")) { showSettings = false }.accessibilityIdentifier("settings.done")
+                        }
+                    }
+                }
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { session.resumeUpdates(); session.refreshNow() } else if phase == .background { session.pauseUpdates() }
             }
