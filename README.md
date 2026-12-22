@@ -26,8 +26,10 @@ The script regenerates the Xcode project with XcodeGen, builds Release outside i
 (`/tmp/chessduo-dd`), strips extended attributes and installs over Wi‑Fi with `devicectl`.
 Bundle id `com.mikeshobes.chesscoachduo` (same as the original app, so it replaces it in place).
 
-`scripts/testflight.sh` archives with the stable Xcode and uploads to App Store Connect. Raise the build
-number in `project.yml` first.
+Pushing to `main` uploads a build by itself: Xcode Cloud archives it and sends it to App Store Connect, using
+its own run number as the build number. `scripts/testflight.sh` does the same from a Mac and is only a fallback;
+first raise the build number in `project.yml` above the newest one on App Store Connect. Put `[ci skip]` in the
+commit message when a push should not make a build.
 
 ## Tests
 

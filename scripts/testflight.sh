@@ -1,7 +1,8 @@
 #!/bin/zsh
 # Archive Chess Duo with the stable Xcode and upload it to App Store Connect.
 # Usage: scripts/testflight.sh
-# Raise CURRENT_PROJECT_VERSION and CFBundleVersion in project.yml first.
+# Fallback only: Xcode Cloud already uploads every push to main, numbered by its own run count.
+# First raise CURRENT_PROJECT_VERSION and CFBundleVersion in project.yml above the newest uploaded build.
 # Needs APPLE_API_KEY (path), APPLE_API_KEY_ID and APPLE_API_ISSUER in the environment.
 set -euo pipefail
 cd "$(dirname "$0")/.."
