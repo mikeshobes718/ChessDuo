@@ -81,12 +81,15 @@ jobs:
             -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath /tmp/dd "${ONLY[@]}" > test.log 2>&1
           RC=$?
           grep -E "^Test Case.*(passed|failed)|error:" test.log | sort -u
+          mkdir -p /tmp/chessduo-test/logs
+          cp test.log /tmp/chessduo-test/logs/
+          cp ~/Library/Logs/DiagnosticReports/ChessDuo*.ips /tmp/chessduo-test/logs/ 2>/dev/null && echo "The app crashed, see the logs"
           exit $RC
 
-      - name: Keep screenshots of failures
-        if: failure()
+      - name: Keep logs, crash reports and screenshots
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: failures-${{ matrix.name }}
-          path: /tmp/chessduo-test/shots
+          name: results-${{ matrix.name }}
+          path: /tmp/chessduo-test
           if-no-files-found: ignore

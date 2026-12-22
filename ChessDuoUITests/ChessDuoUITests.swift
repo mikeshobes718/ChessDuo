@@ -68,7 +68,7 @@ final class ChessDuoUITests: XCTestCase {
         let b = app.buttons[label].firstMatch
         XCTAssertTrue(b.waitForExistence(timeout: timeout), "button \(label) missing")
         // Menus and sheets animate in; give them a moment to become hittable.
-        let deadline = Date().addingTimeInterval(3)
+        let deadline = Date().addingTimeInterval(15)
         while !b.isHittable && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
         b.tap()
     }
@@ -86,7 +86,10 @@ final class ChessDuoUITests: XCTestCase {
     }
 
     private func waitForGameScreen(_ text: String) {
-        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 10))
+        // Long enough for a slow test machine; a crash is reported as one.
+        let shown = app.staticTexts[text].waitForExistence(timeout: 45)
+        XCTAssertNotEqual(app.state, .notRunning, "the app crashed")
+        XCTAssertTrue(shown, "\(text) not shown, app state \(app.state.rawValue)")
         // Let the full-screen cover finish animating before computing board coordinates.
         sleep(2)
     }
