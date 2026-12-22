@@ -72,7 +72,8 @@ final class GameSession: ObservableObject {
     private var toastTask: Task<Void, Never>?
     private var engineTask: Task<Void, Never>?
     private var evalTask: Task<Void, Never>?
-    private var hintsUsedToday = 0
+    private var reviewTask: Task<Void, Never>?
+    private var hintsUsed = 0
     private var outcomeRecorded = false
 
     var humanColor: PieceColor? {
@@ -114,6 +115,7 @@ final class GameSession: ObservableObject {
         startedAt = record.startedAt
         use3D = AppSettings.shared.prefers3D
         review = record.review
+        outcomeRecorded = record.result != nil
         configure()
     }
 
@@ -171,13 +173,13 @@ final class GameSession: ObservableObject {
     }
 
     var canHumanMove: Bool {
-        guard !game.isFinished, !isEngineThinking, !isViewingHistory else { return false }
+        guard !game.isFinished, !isEngineThinking, !isViewingHistory, !clock.isPaused else { return false }
         if let human = humanColor { return game.sideToMove == human }
         return true
     }
 
     var canUndo: Bool {
-        guard !game.history.isEmpty, !isEngineThinking else { return false }
+        guard !game.history.isEmpty, !isEngineThinking, !clock.isPaused else { return false }
         // Taking back a move is fine after checkmate/stalemate, but not after a resignation, agreed draw or flag fall.
         if let result = game.result, [.resignation, .drawAgreed, .timeout, .abandoned].contains(result.termination) { return false }
         return true
@@ -194,7 +196,8 @@ final class GameSession: ObservableObject {
     func tap(_ square: Square) {
         guard canHumanMove else {
             if isViewingHistory { viewingPly = nil; refreshInteraction(); return }
-            if !game.isFinished && isEngineThinking { presentToast(L10n.t("game.thinking")) }
+            if !game.isFinished && clock.isPaused { presentToast(L10n.t("game.paused")) }
+            else if !game.isFinished && isEngineThinking { presentToast(L10n.t("game.thinking")) }
             else if !game.isFinished { presentToast(L10n.t("game.notYourTurn")) }
             return
         }
@@ -277,7 +280,7 @@ final class GameSession: ObservableObject {
         game = g
         interaction.selected = nil
         interaction.pendingConfirm = nil
-        hintText = nil
+        clearHint()
         viewingPly = nil
         playSound(for: record)
         if clock.running == nil && !clock.isPaused && game.history.count == 1 {
@@ -366,8 +369,8 @@ final class GameSession: ObservableObject {
 
     func requestHint() {
         guard canHumanMove else { return }
-        guard hintsUsedToday < 30 else { presentToast(L10n.t("game.hint.none")); return }
-        hintsUsedToday += 1
+        guard hintsUsed < 30 else { presentToast(L10n.t("game.hint.none")); return }
+        hintsUsed += 1
         let position = game.position
         Task { [weak self] in
             guard let self else { return }
@@ -415,21 +418,28 @@ final class GameSession: ObservableObject {
     func undo() {
         guard canUndo else { return }
         engineTask?.cancel()
+        engine.cancel()
         isEngineThinking = false
+        // Taking back the last move reopens the game, so its review no longer applies.
+        reviewTask?.cancel()
+        reviewTask = nil
+        review = nil
+        isReviewing = false
+        reviewProgress = 0
         var g = game
         _ = g.undo()
         // Against the computer, take back the engine's reply too so it's the human's turn again.
         if let human = humanColor, g.sideToMove != human, !g.history.isEmpty { _ = g.undo() }
         game = g
         showGameOver = false
-        outcomeRecorded = false
         interaction.selected = nil
-        hintText = nil
+        interaction.pendingConfirm = nil
+        clearHint()
         viewingPly = nil
         Feedback.shared.impact(.rigid)
         refreshInteraction()
         refreshCoach()
-        if !game.isFinished { clock.start(game.sideToMove) }
+        if game.history.isEmpty { clock.stop() } else if !game.isFinished { clock.start(game.sideToMove) }
         persist()
         // If it's now the computer's turn (e.g. we undid the only human move in a game where computer is white), let it play.
         maybeTriggerEngine()
@@ -445,9 +455,9 @@ final class GameSession: ObservableObject {
 
     func offerDraw() {
         if isComputerGame {
-            // The computer accepts when it's not clearly ahead.
+            // The computer plays on early in the game and whenever it's ahead.
             let evalForComputer = Evaluation.evaluate(game.position) * (humanColor == .white ? -1 : 1)
-            if evalForComputer < 150 || game.canClaimDraw {
+            if game.canClaimDraw || (game.history.count >= 20 && evalForComputer < 50) {
                 var g = game; g.agreeDraw(); game = g; finishIfNeeded()
             } else {
                 presentToast(L10n.t("game.draw.declined"), style: .warning)
@@ -472,6 +482,20 @@ final class GameSession: ObservableObject {
 
     func togglePause() {
         if clock.isPaused { clock.resume() } else { clock.pause() }
+        refreshInteraction()
+    }
+
+    /// Stops the clock when the app goes to the background.
+    func pauseClock() {
+        guard clock.isActive, !game.isFinished else { return }
+        clock.pause()
+        interaction.selected = nil
+        refreshInteraction()
+    }
+
+    private func clearHint() {
+        hintText = nil
+        interaction.hintMove = nil
     }
 
     func flip() {
@@ -510,7 +534,10 @@ final class GameSession: ObservableObject {
         isEngineThinking = false
         clock.stop()
         interaction.selected = nil
+        interaction.pendingConfirm = nil
+        clearHint()
         refreshInteraction()
+        // One game counts once, even if the last move is taken back and the game ends again.
         if !outcomeRecorded {
             outcomeRecorded = true
             store.recordOutcome(result, me: humanColor, mode: isComputerGame ? .computer : .local, level: engineLevel)
@@ -530,12 +557,17 @@ final class GameSession: ObservableObject {
         isReviewing = true
         reviewProgress = 0
         let record = makeRecord()
-        Task { [weak self] in
+        reviewTask = Task { [weak self] in
             guard let self else { return }
             let summary = await Reviewer.review(record: record, engine: self.engine, progress: { p in
-                Task { @MainActor [weak self] in self?.reviewProgress = p }
+                guard !Task.isCancelled else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.isReviewing else { return }
+                    self.reviewProgress = p
+                }
             })
             await MainActor.run {
+                guard !Task.isCancelled else { return }
                 self.review = summary
                 self.isReviewing = false
                 self.persist()

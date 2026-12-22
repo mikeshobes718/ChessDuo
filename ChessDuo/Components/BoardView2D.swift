@@ -87,6 +87,8 @@ struct BoardView2D: View {
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(Rectangle())
             .gesture(dragGesture(cell: cell))
+            .accessibilityElement(children: .ignore)
+            .accessibilityChildren { accessibilitySquares }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .aspectRatio(1, contentMode: .fit)
@@ -98,6 +100,32 @@ struct BoardView2D: View {
                 tracked = Self.reconcile(tracked, newValue)
             }
         }
+    }
+
+    /// One VoiceOver element per square, in reading order from the top left of the screen.
+    private var accessibilitySquares: some View {
+        VStack(spacing: 0) {
+            ForEach(0..<8, id: \.self) { row in
+                HStack(spacing: 0) {
+                    ForEach(0..<8, id: \.self) { col in
+                        let sq = square(atCol: col, row: row)
+                        Rectangle()
+                            .accessibilityElement()
+                            .accessibilityLabel(accessibilityLabel(for: sq))
+                            .accessibilityAddTraits(interaction.selected == sq ? [.isButton, .isSelected] : .isButton)
+                            .accessibilityAction { onTap(sq) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func accessibilityLabel(for sq: Square) -> String {
+        var parts = [sq.name]
+        if let piece = position[sq] { parts.append("\(L10n.colorName(piece.color)) \(L10n.pieceName(piece.kind))") }
+        if interaction.legalTargets.contains(sq) { parts.append(L10n.t("board.canMoveHere")) }
+        if interaction.checkSquare == sq { parts.append(L10n.t("game.check")) }
+        return parts.joined(separator: ", ")
     }
 
     private func squares(cell: CGFloat) -> some View {

@@ -73,12 +73,14 @@ final class ChessClock: ObservableObject {
 
     /// Called after a move by `mover`: adds increment and switches sides.
     func switchTurn(from mover: PieceColor) {
-        guard isActive, !isPaused else { return }
+        guard isActive else { return }
         tick()
         if mover == .white { whiteRemaining += TimeInterval(control.increment) } else { blackRemaining += TimeInterval(control.increment) }
         running = mover.opposite
         lastTick = Date()
-        startTimer()
+        // A move can still land while paused (the computer was already thinking): hand over the turn,
+        // but keep the clock stopped until the player resumes.
+        if !isPaused { startTimer() }
     }
 
     func pause() {

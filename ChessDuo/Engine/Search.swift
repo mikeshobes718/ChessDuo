@@ -126,12 +126,14 @@ final class Search {
         nodes = 0
         aborted = false
         deadline = Date().addingTimeInterval(time)
+        repetitionHashes = []
         var results: [(Move, Int)] = []
         for move in orderMoves(position, position.legalMoves(), ply: 0, ttMove: nil) {
             let next = position.making(move)
             let score = -alphaBeta(next, depth: depth - 1, alpha: -Search.infinity, beta: Search.infinity, ply: 1)
-            results.append((move, score))
+            // An interrupted search returns 0, which would look like a good move in a lost position.
             if aborted { break }
+            results.append((move, score))
         }
         return results.sorted { $0.1 > $1.1 }
     }
@@ -346,13 +348,12 @@ actor ChessEngine {
         if level.blunderChance > 0, Double.random(in: 0..<1) < level.blunderChance {
             // Score every root move shallowly and pick something plausible but not best.
             let scored = search.scoreRootMoves(position, depth: max(1, level.depth), time: level.timeBudget)
-            guard scored.count > 1 else { return scored.first?.0 ?? legal.randomElement() }
-            let bestScore = scored[0].1
-            // Never walk into a forced mate deliberately; keep moves within a band below best.
-            let band = level == .beginner ? 350 : 150
-            let candidates = scored.dropFirst().filter { bestScore - $0.1 <= band && $0.1 > -Search.mateScore + 1000 }
-            if let pick = candidates.randomElement() { return pick.0 }
-            return scored[0].0
+            if let best = scored.first {
+                // Never walk into a forced mate deliberately; keep moves within a band below best.
+                let band = level == .beginner ? 350 : 150
+                let candidates = scored.dropFirst().filter { best.1 - $0.1 <= band && $0.1 > -Search.mateScore + 1000 }
+                return candidates.randomElement()?.0 ?? best.0
+            }
         }
 
         let result = search.search(position, maxDepth: level.depth, time: level.timeBudget, previousPositions: previousPositions)

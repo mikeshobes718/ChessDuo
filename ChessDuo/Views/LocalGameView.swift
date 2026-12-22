@@ -1,12 +1,29 @@
 import SwiftUI
 
-/// Game screen for pass & play and computer games.
+/// Hosts the current local game and swaps in a fresh one for a rematch.
 struct LocalGameView: View {
+    @State private var current: GameSession
+    let onClose: () -> Void
+
+    init(session: GameSession, onClose: @escaping () -> Void) {
+        _current = State(initialValue: session)
+        self.onClose = onClose
+    }
+
+    var body: some View {
+        LocalGameScreen(session: current, onRematch: { current = $0 }, onClose: onClose)
+            .id(current.recordID)
+    }
+}
+
+/// Game screen for pass & play and computer games.
+private struct LocalGameScreen: View {
     @ObservedObject var session: GameSession
     @ObservedObject private var clock: ChessClock
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
+    let onRematch: (GameSession) -> Void
     let onClose: () -> Void
 
     @State private var showResign = false
@@ -18,9 +35,10 @@ struct LocalGameView: View {
     @State private var showSettings = false
     @State private var showEval = false
 
-    init(session: GameSession, onClose: @escaping () -> Void) {
+    init(session: GameSession, onRematch: @escaping (GameSession) -> Void, onClose: @escaping () -> Void) {
         self.session = session
         self.clock = session.clock
+        self.onRematch = onRematch
         self.onClose = onClose
     }
 
@@ -106,7 +124,7 @@ struct LocalGameView: View {
             .onChange(of: settings.localAutoFlip) { _, _ in session.refreshInteraction() }
             .onChange(of: session.game.history.count) { _, _ in if showEval { session.refreshEval() } }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .background { session.persist(); if clock.isActive && !session.game.isFinished { clock.pause() } }
+                if phase == .background { session.pauseClock(); session.persist() }
             }
         }
         .overlay(alignment: .top) {
@@ -115,18 +133,11 @@ struct LocalGameView: View {
             }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: session.toast)
-        .fullScreenCover(item: $replacement) { next in
-            LocalGameView(session: next) { replacement = nil; onClose() }
-                .environmentObject(settings)
-        }
     }
 
     private func startRematch() {
-        let next = session.newGame()
-        // Replace the session in place by presenting a new one via the parent: simplest is to reuse this view with a new object.
-        replacement = next
+        onRematch(session.newGame())
     }
-    @State private var replacement: GameSession? = nil
 
     private var portraitLayout: some View {
         ZStack {
@@ -151,27 +162,30 @@ struct LocalGameView: View {
                 actionBar.padding(.horizontal, 12).padding(.bottom, 8)
             }
             .padding(.top, 6)
-            if clock.isPaused && !session.game.isFinished {
-                pausedOverlay
-            }
+            if isPaused { pausedOverlay }
         }
     }
 
     private var landscapeLayout: some View {
-        HStack(spacing: 12) {
-            board.padding(.leading, 8)
-            VStack(spacing: 10) {
-                playerBar(top)
-                playerBar(bottom)
-                if settings.coachCard { CoachCardView(text: session.coachText, hint: session.hintText) }
-                MoveStrip(moves: session.game.history, viewingPly: session.viewingPly) { session.jump(toPly: $0) }.duoCard(padding: 4)
-                Spacer()
-                actionBar
+        ZStack {
+            HStack(spacing: 12) {
+                board.padding(.leading, 8)
+                VStack(spacing: 10) {
+                    playerBar(top)
+                    playerBar(bottom)
+                    if settings.coachCard { CoachCardView(text: session.coachText, hint: session.hintText) }
+                    MoveStrip(moves: session.game.history, viewingPly: session.viewingPly) { session.jump(toPly: $0) }.duoCard(padding: 4)
+                    Spacer()
+                    actionBar
+                }
+                .padding(.trailing, 12)
             }
-            .padding(.trailing, 12)
+            .padding(.vertical, 8)
+            if isPaused { pausedOverlay }
         }
-        .padding(.vertical, 8)
     }
+
+    private var isPaused: Bool { clock.isPaused && !session.game.isFinished }
 
     private var board: some View {
         ChessBoardContainer(position: session.displayedPosition, interaction: session.interaction, use3D: session.use3D, onTap: { session.tap($0) }, onDrop: { session.drop(from: $0, to: $1) })

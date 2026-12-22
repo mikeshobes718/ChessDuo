@@ -512,7 +512,9 @@ enum L10n {
         "account.sessions.unknownDevice": "Unknown device",
         "home.backup.title": "Back up your progress",
         "home.backup.sub": "Sign in to keep your games, stats and settings safe.",
-        "home.backup.action": "Sign in"
+        "home.backup.action": "Sign in",
+        // 2.3 local
+        "board.canMoveHere": "can move here",
     ]
 
     static let pt: [String: String] = [
@@ -974,7 +976,9 @@ enum L10n {
         "account.sessions.unknownDevice": "Aparelho desconhecido",
         "home.backup.title": "Faça backup do seu progresso",
         "home.backup.sub": "Entre para guardar suas partidas, estatísticas e ajustes.",
-        "home.backup.action": "Entrar"
+        "home.backup.action": "Entrar",
+        // 2.3 local
+        "board.canMoveHere": "pode mover para cá",
     ]
 
     static let es: [String: String] = [
@@ -1436,7 +1440,9 @@ enum L10n {
         "account.sessions.unknownDevice": "Dispositivo desconocido",
         "home.backup.title": "Guarda tu progreso",
         "home.backup.sub": "Inicia sesión para mantener a salvo tus partidas, estadísticas y ajustes.",
-        "home.backup.action": "Iniciar sesión"
+        "home.backup.action": "Iniciar sesión",
+        // 2.3 local
+        "board.canMoveHere": "puede mover aquí",
     ]
 
     static func pieceName(_ kind: PieceKind) -> String {

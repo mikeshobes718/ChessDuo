@@ -24,6 +24,8 @@ enum Reviewer {
         evals.append(currentWhite)
 
         for (index, record) in record.moves.enumerated() {
+            // Taking back the last move cancels the review; stop so the engine is free for the game.
+            if Task.isCancelled { break }
             let before = game.position
             let bestMove = current.bestMove
             let bestSan = bestMove.map { before.san(for: $0) }
