@@ -62,9 +62,20 @@ struct OnlineMoveEntry: Decodable, Equatable {
 }
 
 struct OnlineNudge: Decodable, Equatable {
+    var id: String?
     var by: String?
     var at: String?
     var message: String?
+
+    private enum CodingKeys: String, CodingKey { case id, by, at, fromColor, createdAt, message }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id)
+        by = try c.decodeIfPresent(String.self, forKey: .fromColor) ?? c.decodeIfPresent(String.self, forKey: .by)
+        at = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? c.decodeIfPresent(String.self, forKey: .at)
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+    }
 }
 
 /// Tolerant decoder for the game edge function; any field may be missing.
@@ -85,6 +96,8 @@ struct OnlineResponse: Decodable {
     var coachSource: String?
     var coachHistory: [OnlineCoachItem]?
     var version: Int?
+    var round: Int?
+    var endReason: String?
     var moveCount: Int?
     var legalMoves: [OnlineLegalMove]?
     var lastMove: OnlineLastMove?
@@ -108,7 +121,7 @@ struct OnlineResponse: Decodable {
     private enum CodingKeys: String, CodingKey {
         case roomCode, room, code, playerToken, token, color, playerColor, fen, turn, status
         case whiteName, blackName, isCheck, check, result, message, error, hint, coachText, coachSource, coachHistory
-        case version, moveCount, legalMoves, lastMove, suggestedHint, quiz, threatenedSquares, hintsRemaining, dailyHintLimit
+        case version, round, endReason, moveCount, legalMoves, lastMove, suggestedHint, quiz, threatenedSquares, hintsRemaining, dailyHintLimit
         case apiVersion, privateHint, moveHistory, drawOfferBy, undoOfferBy, changed, nudge, nudgeCooldownRemaining, nudgeRemaining, game, names, gameOver
     }
 
@@ -121,7 +134,7 @@ struct OnlineResponse: Decodable {
         }
         roomCode = str([.roomCode, .room, .code]) ?? roomCode
         playerToken = str([.playerToken, .token]) ?? playerToken
-        color = str([.color, .playerColor])?.lowercased() ?? color
+        color = str([.playerColor])?.lowercased() ?? color ?? str([.color])?.lowercased()
         fen = str([.fen]) ?? fen
         turn = str([.turn])?.lowercased() ?? turn
         status = str([.status]) ?? status
@@ -132,7 +145,7 @@ struct OnlineResponse: Decodable {
             if let b = names["black"] ?? nil { blackName = b }
         }
         isCheck = (try? c.decode(Bool.self, forKey: .isCheck)) ?? (try? c.decode(Bool.self, forKey: .check)) ?? isCheck
-        result = str([.result]) ?? result
+        if c.contains(.result) { result = str([.result]) }
         message = str([.message]) ?? message
         error = str([.error]) ?? error
         gameOver = (try? c.decode(Bool.self, forKey: .gameOver)) ?? gameOver
@@ -141,11 +154,13 @@ struct OnlineResponse: Decodable {
         coachSource = str([.coachSource]) ?? coachSource
         coachHistory = (try? c.decode([OnlineCoachItem].self, forKey: .coachHistory)) ?? coachHistory
         version = (try? c.decode(Int.self, forKey: .version)) ?? version
+        round = (try? c.decode(Int.self, forKey: .round)) ?? round
+        if c.contains(.endReason) { endReason = str([.endReason]) }
         moveCount = (try? c.decode(Int.self, forKey: .moveCount)) ?? moveCount
         legalMoves = (try? c.decode([OnlineLegalMove].self, forKey: .legalMoves)) ?? legalMoves
-        lastMove = (try? c.decode(OnlineLastMove.self, forKey: .lastMove)) ?? lastMove
-        suggestedHint = (try? c.decode(OnlineLastMove.self, forKey: .suggestedHint)) ?? suggestedHint
-        quiz = (try? c.decode(OnlineQuiz.self, forKey: .quiz)) ?? quiz
+        if c.contains(.lastMove) { lastMove = try? c.decode(OnlineLastMove.self, forKey: .lastMove) }
+        if c.contains(.suggestedHint) { suggestedHint = try? c.decode(OnlineLastMove.self, forKey: .suggestedHint) }
+        if c.contains(.quiz) { quiz = try? c.decode(OnlineQuiz.self, forKey: .quiz) }
         threatenedSquares = (try? c.decode([String].self, forKey: .threatenedSquares)) ?? threatenedSquares
         hintsRemaining = (try? c.decode(Int.self, forKey: .hintsRemaining)) ?? hintsRemaining
         dailyHintLimit = (try? c.decode(Int.self, forKey: .dailyHintLimit)) ?? dailyHintLimit
@@ -171,4 +186,6 @@ struct OnlineArchive: Identifiable, Hashable {
     var moveCount: Int
     var endedAt: Date
     var sans: [String]
+    var round: Int?
+    var endReason: String?
 }

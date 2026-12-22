@@ -43,6 +43,8 @@ final class OnlineSession: ObservableObject {
     @Published var viewingPly: Int? = nil
     @Published private(set) var ended = false
     @Published private(set) var serverGameOver = false
+    @Published private(set) var round = 1
+    @Published private(set) var unavailableMessage: String?
 
     private let api = OnlineAPI()
     private let engine = ChessEngine()
@@ -51,11 +53,18 @@ final class OnlineSession: ObservableObject {
     private var toastTask: Task<Void, Never>?
     private var pollFailures = 0
     private var lastTurnSeen: PieceColor?
-    private var lastNudgeAt: String?
+    private var seenNudges: Set<String> = []
+    private var closed = false
+    private var unavailable: Bool { unavailableMessage != nil }
+    private var hasSnapshot = false
+    private var optimisticPosition: Position?
     private var answeredQuizVersion: Int?
     private var recordedOutcome = false
     private var startedAt = Date()
-    private var archivedRecordID = UUID()
+    private var hasServerRound = false
+    private var roundID: OnlineRoundID {
+        OnlineRoundID(room: roomCode, round: hasServerRound ? round : nil, version: version, role: info.role)
+    }
 
     static let sessionKey = "online.session"
 
@@ -70,7 +79,7 @@ final class OnlineSession: ObservableObject {
     var isWaiting: Bool { status.lowercased() == "waiting" }
 
     var canMove: Bool {
-        guard let me = myColor, !isFinished, !isSubmitting, !isWaiting, viewingPly == nil else { return false }
+        guard !closed, !unavailable, let me = myColor, !isFinished, !isSubmitting, !isWaiting, viewingPly == nil else { return false }
         return turn == me
     }
 
@@ -108,21 +117,43 @@ final class OnlineSession: ObservableObject {
         self.use3D = AppSettings.shared.prefers3D
         interaction.orientation = info.role.pieceColor ?? .white
         if let initial { merge(initial) }
-        Self.save(info)
+        else { Self.save(info) }
         startPolling()
-        PushManager.shared.register(session: info)
+        PushManager.shared.register(session: self.info)
+    }
+
+    // Only the current room is synced. Additional seats stay local to their account.
+    private static var seatsKey: String { "online.seats." + (AccountStore.shared.userID ?? "guest") }
+
+    static var seats: [OnlineSessionInfo] {
+        guard let data = UserDefaults.standard.data(forKey: seatsKey) else { return [] }
+        return (try? JSONDecoder().decode([OnlineSessionInfo].self, from: data)) ?? []
+    }
+
+    static func seat(for code: String) -> OnlineSessionInfo? {
+        seats.first { $0.roomCode.uppercased() == code.uppercased() }
+    }
+
+    private static func updateSeat(_ info: OnlineSessionInfo, finished: Bool = false) {
+        guard info.role != .spectator || finished else { return }
+        var list = seats.filter { $0.roomCode.uppercased() != info.roomCode.uppercased() }
+        if !finished { list.insert(info, at: 0) }
+        if let data = try? JSONEncoder().encode(Array(list.prefix(10))) {
+            UserDefaults.standard.set(data, forKey: seatsKey)
+        }
     }
 
     static func save(_ info: OnlineSessionInfo?) {
-        let before = UserDefaults.standard.data(forKey: sessionKey)
+        let before = loadSaved()
         store(info)
-        if UserDefaults.standard.data(forKey: sessionKey) != before { CloudSync.shared.activeRoomChanged() }
+        if before != info { CloudSync.shared.activeRoomChanged() }
     }
 
     /// Writes the saved room without marking it as a local change (used when restoring from the backup).
     static func store(_ info: OnlineSessionInfo?) {
         if let info, let data = try? JSONEncoder().encode(info) {
             UserDefaults.standard.set(data, forKey: sessionKey)
+            updateSeat(info)
         } else {
             UserDefaults.standard.removeObject(forKey: sessionKey)
         }
@@ -135,39 +166,64 @@ final class OnlineSession: ObservableObject {
 
     // MARK: - Merging server state
 
-    func merge(_ r: OnlineResponse) {
+    @discardableResult
+    func merge(_ r: OnlineResponse) -> Bool {
+        guard !closed, !unavailable, r.roomCode == nil || r.roomCode?.uppercased() == roomCode.uppercased(),
+              (r.version ?? 0) >= version else { return false }
+        if r.changed == false {
+            mergeNudge(r)
+            return true
+        }
+
+        let first = !hasSnapshot
+        hasSnapshot = true
+        let previousInfo = info
+        if !isSpectator, let color = r.color.flatMap(OnlineRole.init(rawValue:)), color != .spectator {
+            info.role = color
+        }
+        let restarted = isFinished && r.status == "active" && (r.moveHistory?.isEmpty ?? (r.moveCount == 0))
+        let newRound = (r.round ?? round) > round || restarted
+        let mayHaveMissedFinish = first || !ended || (r.round ?? round) > round + 1
+        if newRound {
+            round = max(round + 1, r.round ?? 0)
+            resetRound()
+        }
+        if r.round != nil { hasServerRound = true }
+        if first || previousInfo != info || newRound { Self.save(info) }
+        if previousInfo != info { PushManager.shared.correctSession(from: previousInfo, to: info) }
+
+        optimisticPosition = nil
         if let f = r.fen, let p = Position(fen: f) { fen = f; position = p }
         if let t = r.turn { turn = t == "black" ? .black : .white } else { turn = position.sideToMove }
         if let s = r.status { status = s }
         if let w = r.whiteName { whiteName = w }
         if let b = r.blackName { blackName = b }
         if let c = r.isCheck { isCheck = c } else { isCheck = position.isInCheck }
-        if let res = r.result { resultText = res }
-        if let over = r.gameOver { serverGameOver = over }
+        resultText = r.result
+        serverGameOver = r.gameOver ?? false
         if let v = r.version { version = v }
-        if let lm = r.legalMoves {
-            legalMoves = lm.compactMap { entry in
-                guard let from = Square(name: entry.from), let to = Square(name: entry.to) else { return nil }
-                let promo = entry.promotion.flatMap { $0.first }.flatMap { PieceKind(letter: $0) }
-                return position.legalMove(from: from, to: to, promotion: promo) ?? Move(from: from, to: to, promotion: promo)
-            }
+        legalMoves = (r.legalMoves ?? []).compactMap { entry in
+            guard let from = Square(name: entry.from), let to = Square(name: entry.to) else { return nil }
+            let promo = entry.promotion.flatMap { $0.first }.flatMap { PieceKind(letter: $0) }
+            return position.legalMove(from: from, to: to, promotion: promo) ?? Move(from: from, to: to, promotion: promo)
         }
         if legalMoves.isEmpty, canMoveIgnoringLegal { legalMoves = position.legalMoves() }
-        if let lm = r.lastMove { lastMove = lm }
-        if let mh = r.moveHistory { moveHistory = mh; rebuildLocalGame() }
-        if let ct = r.coachText, !ct.isEmpty { coachText = ct }
-        if let ch = r.coachHistory { coachHistory = ch }
+        lastMove = r.lastMove
+        if let mh = r.moveHistory, mh != moveHistory {
+            moveHistory = mh
+            rebuildLocalGame()
+            interaction.pendingConfirm = nil
+            pendingPromotion = nil
+        }
+        coachText = r.coachText.flatMap { $0.isEmpty ? nil : $0 } ?? L10n.t("coach.start")
+        coachHistory = r.coachHistory ?? []
         quiz = r.quiz
         if let h = r.hintsRemaining { hintsRemaining = h }
         drawOfferBy = r.drawOfferBy.flatMap { PieceColor(rawValue: $0) }
         undoOfferBy = r.undoOfferBy.flatMap { PieceColor(rawValue: $0) }
-        if let n = r.nudgeCooldownRemaining { nudgeCooldown = n }
-        if let n = r.nudgeRemaining { nudgeRemaining = n }
-        if let nudge = r.nudge, let at = nudge.at, at != lastNudgeAt, nudge.by != myColor?.rawValue {
-            lastNudgeAt = at
-            Feedback.shared.play(.notify)
-            presentToast(nudge.message ?? L10n.t("game.nudge.received", opponentName), style: .warning)
-        }
+        mergeNudge(r)
+        interaction.hintMove = nil
+        hintText = r.hint
         if let hint = r.suggestedHint, let from = hint.from, let to = hint.to, let f = Square(name: from), let t = Square(name: to) {
             interaction.hintMove = Move(from: f, to: t)
             hintText = L10n.t("game.hint.try", hint.san ?? "\(from)\(to)")
@@ -182,10 +238,48 @@ final class OnlineSession: ObservableObject {
         if isFinished && !ended {
             ended = true
             showGameOver = true
-            finalizeOutcome()
+            Self.updateSeat(info, finished: true)
+            finalizeOutcome(endReason: r.endReason)
         }
-        if !isFinished { ended = false }
+        if (first || newRound), mayHaveMissedFinish, let current = r.round, current > 1, !isSpectator {
+            recoverEarlierRounds(before: current)
+        }
         refreshInteraction()
+        return true
+    }
+
+    private func resetRound() {
+        showGameOver = false
+        ended = false
+        recordedOutcome = false
+        startedAt = Date()
+        review = nil
+        isReviewing = false
+        viewingPly = nil
+        interaction = BoardInteraction()
+        pendingPromotion = nil
+        isSubmitting = false
+        hintText = nil
+        hintsRemaining = 20
+        answeredQuizVersion = nil
+        quizFeedback = nil
+        toastTask?.cancel()
+        toast = nil
+        lastTurnSeen = nil
+        moveHistory = []
+        localGame = ChessGame()
+        seenNudges.removeAll()
+        nudgeCooldown = 0
+        nudgeRemaining = 8
+    }
+
+    private func mergeNudge(_ r: OnlineResponse) {
+        if let n = r.nudgeCooldownRemaining { nudgeCooldown = n }
+        if let n = r.nudgeRemaining { nudgeRemaining = n }
+        guard let me = myColor, let nudge = r.nudge, nudge.by != me.rawValue,
+              let id = nudge.id ?? nudge.at, seenNudges.insert(id).inserted else { return }
+        Feedback.shared.play(.notify)
+        presentToast(nudge.message ?? L10n.t("game.nudge.received", opponentName), style: .warning)
     }
 
     private var canMoveIgnoringLegal: Bool {
@@ -203,52 +297,74 @@ final class OnlineSession: ObservableObject {
         localGame = g
     }
 
-    private func finalizeOutcome() {
+    private func finalizeOutcome(endReason: String?) {
         guard !recordedOutcome else { return }
         recordedOutcome = true
-        let result: GameResult = {
-            let s = status.lowercased()
-            let text = (resultText ?? "").lowercased()
-            let winner: PieceColor? = s == "white_won" || text.contains("white") && text.contains("win") ? .white
-                : (s == "black_won" || text.contains("black") && text.contains("win") ? .black : nil)
-            let termination: GameTermination = text.contains("resign") || s == "resigned" ? .resignation
-                : (text.contains("mate") || s == "checkmate" ? .checkmate
-                : (text.contains("stalemate") ? .stalemate : (winner == nil ? .drawAgreed : .checkmate)))
-            if let auto = localGame.result { return auto }
-            return GameResult(winner: winner, termination: termination)
-        }()
-        if !isSpectator {
-            HistoryStore.shared.recordOutcome(result, me: myColor, mode: .online)
-            if let me = myColor { Feedback.shared.play(result.winner == me ? .win : (result.winner == nil ? .draw : .lose)) }
-        }
-        var g = localGame
-        if g.result == nil { g.setResult(result) }
-        localGame = g
-        let record = GameRecord(id: archivedRecordID, mode: .online, whiteName: whiteName, blackName: blackName, startFEN: Position.startFEN, moves: g.history, result: result, startedAt: startedAt, endedAt: Date(), timeControl: .none, computerLevel: nil, humanColor: myColor, roomCode: info.roomCode, whiteClock: nil, blackClock: nil, review: nil)
-        if !g.history.isEmpty { HistoryStore.shared.upsert(record) }
+        let replayMatches = localGame.history.count == moveHistory.count && localGame.position.board == position.board
+            && localGame.sideToMove == position.sideToMove
+        let replay = replayMatches ? localGame.result : nil
+        let result = GameResult.online(status: status, endReason: endReason, replay: replay)
+        localGame.setResult(result)
+        let id = roundID
+        let record = GameRecord(id: id.uuid, mode: .online, whiteName: whiteName, blackName: blackName, startFEN: Position.startFEN, moves: localGame.history, result: result, startedAt: startedAt, endedAt: Date(), timeControl: .none, humanColor: myColor, roomCode: roomCode)
+        saveOutcome(record, eventID: id.eventID)
+        if let me = myColor { Feedback.shared.play(result.winner == me ? .win : (result.winner == nil ? .draw : .lose)) }
+        review = HistoryStore.shared.record(id: record.id)?.review
         runReview()
     }
 
+    private func saveOutcome(_ record: GameRecord, eventID: String) {
+        let store = HistoryStore.shared
+        guard let result = record.result, store.record(id: record.id) == nil, store.tombstones[record.id] == nil else { return }
+        if let me = record.humanColor {
+            store.recordOutcome(result, me: me, mode: .online, eventID: eventID)
+        }
+        store.upsert(record)
+    }
+
+    // A rematch can start before this phone observes the finish. Old archives can
+    // contain duplicates and have no round number, so never infer it from row order.
+    private func recoverEarlierRounds(before current: Int) {
+        let seat = info
+        Task { [weak self] in
+            guard let self, let rows = try? await api.listArchives(playerToken: seat.playerToken),
+                  !closed, seat == info else { return }
+            for row in rows.sorted(by: { $0.endedAt < $1.endedAt }) {
+                guard row.roomCode == seat.roomCode, let number = row.round, number > 0, number < current,
+                      row.moveCount == row.sans.count, ["white_won", "black_won", "draw"].contains(row.status) else { continue }
+                let id = OnlineRoundID(room: row.roomCode, round: number, version: 0, role: seat.role)
+                guard HistoryStore.shared.record(id: id.uuid) == nil, HistoryStore.shared.tombstones[id.uuid] == nil else { continue }
+                var game = ChessGame()
+                for san in row.sans { if game.play(san: san) == nil { break } }
+                guard game.history.count == row.moveCount else { continue }
+                let result = GameResult.online(status: row.status, endReason: row.endReason, replay: game.result)
+                let record = GameRecord(id: id.uuid, mode: .online, whiteName: row.whiteName, blackName: row.blackName, startFEN: Position.startFEN, moves: game.history, result: result, startedAt: row.endedAt, endedAt: row.endedAt, timeControl: .none, humanColor: seat.role.pieceColor, roomCode: row.roomCode)
+                saveOutcome(record, eventID: id.eventID)
+            }
+        }
+    }
+
     func runReview() {
-        guard review == nil, !isReviewing, !localGame.history.isEmpty else { return }
+        guard review == nil, !isReviewing, let record = HistoryStore.shared.record(id: roundID.uuid),
+              !record.moves.isEmpty else { return }
         isReviewing = true
-        let record = GameRecord(id: archivedRecordID, mode: .online, whiteName: whiteName, blackName: blackName, startFEN: Position.startFEN, moves: localGame.history, result: localGame.result, startedAt: startedAt, endedAt: Date(), timeControl: .none, computerLevel: nil, humanColor: myColor, roomCode: info.roomCode, whiteClock: nil, blackClock: nil, review: nil)
         Task { [weak self] in
             guard let self else { return }
-            let summary = await Reviewer.review(record: record, engine: self.engine)
-            await MainActor.run {
-                self.review = summary
-                self.isReviewing = false
-                var updated = record
-                updated.review = summary
-                if !updated.moves.isEmpty { HistoryStore.shared.upsert(updated) }
+            let summary = await Reviewer.review(record: record, engine: engine)
+            if var saved = HistoryStore.shared.record(id: record.id), saved.review == nil {
+                saved.review = summary
+                HistoryStore.shared.upsert(saved)
             }
+            guard roundID.uuid == record.id else { return }
+            review = summary
+            isReviewing = false
         }
     }
 
     // MARK: - Polling
 
     private func startPolling() {
+        guard !closed, !unavailable else { return }
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -265,13 +381,28 @@ final class OnlineSession: ObservableObject {
     }
 
     func poll() async {
+        guard !closed, !unavailable else { return }
         do {
-            let response = try await api.state(info, sinceVersion: version)
+            let response = isSpectator
+                ? try await api.spectate(roomCode: roomCode)
+                : try await api.state(info, sinceVersion: version > 0 ? version : nil)
+            guard !Task.isCancelled, !closed, !unavailable else { return }
             pollFailures = 0
             if isReconnecting { isReconnecting = false; presentToast(L10n.t("game.reconnected"), style: .success) }
-            if response.changed == false { return }
             merge(response)
+            PushManager.shared.retryIfNeeded(for: info)
         } catch {
+            guard !Task.isCancelled, !closed else { return }
+            if case OnlineError.unavailableRoom(let message) = error {
+                unavailableMessage = message
+                isReconnecting = false
+                pauseUpdates()
+                if !isSpectator { Self.updateSeat(info, finished: true) }
+                if Self.loadSaved() == info { Self.save(nil) }
+                PushManager.shared.detach(session: info)
+                refreshInteraction()
+                return
+            }
             pollFailures += 1
             if pollFailures >= 3 { isReconnecting = true }
         }
@@ -283,7 +414,7 @@ final class OnlineSession: ObservableObject {
 
     var displayedPosition: Position {
         if let viewingPly { return localGame.position(atPly: viewingPly) }
-        return position
+        return optimisticPosition ?? position
     }
 
     func tap(_ square: Square) {
@@ -346,47 +477,47 @@ final class OnlineSession: ObservableObject {
     }
 
     private func submit(_ move: Move, assisted: Bool = false) {
-        guard !isSubmitting else { return }
+        guard canMove, let actual = position.legalMove(from: move.from, to: move.to, promotion: move.promotion) else { return }
+        let submittedVersion = version, submittedRound = round, ply = moveHistory.count
+        let before = position
         isSubmitting = true
         interaction.selected = nil
         interaction.hintMove = nil
         hintText = nil
-        // Optimistic local update for instant feedback.
-        let before = position
-        if let actual = before.legalMove(from: move.from, to: move.to, promotion: move.promotion) {
-            let captured = before.isCapture(actual)
-            position = before.making(actual)
-            turn = position.sideToMove
-            isCheck = position.isInCheck
-            legalMoves = []
-            if position.isInCheck { Feedback.shared.play(.check) }
-            else if actual.promotion != nil { Feedback.shared.play(.promote) }
-            else if actual.isCastle { Feedback.shared.play(.castle) }
-            else if captured { Feedback.shared.play(.capture) }
-            else { Feedback.shared.play(.move) }
-            interaction.lastMove = (actual.from, actual.to)
-        }
+        // Only preview the move. The confirmed position, history and version stay together.
+        optimisticPosition = before.making(actual)
+        if optimisticPosition?.isInCheck == true { Feedback.shared.play(.check) }
+        else if actual.promotion != nil { Feedback.shared.play(.promote) }
+        else if actual.isCastle { Feedback.shared.play(.castle) }
+        else if before.isCapture(actual) { Feedback.shared.play(.capture) }
+        else { Feedback.shared.play(.move) }
         refreshInteraction()
         Task { [weak self] in
-            guard let self else { return }
+            guard let self, !closed, round == submittedRound else { return }
+            defer {
+                if round == submittedRound {
+                    isSubmitting = false
+                    optimisticPosition = nil
+                    refreshInteraction()
+                }
+            }
             do {
-                let response = try await self.api.move(self.info, from: move.from.name, to: move.to.name, promotion: move.promotion?.letter.lowercased(), version: self.version, assisted: assisted, level: self.settings.assistLevel)
-                await MainActor.run {
-                    self.isSubmitting = false
-                    self.merge(response)
-                }
+                let response = try await api.move(info, from: actual.from.name, to: actual.to.name, promotion: actual.promotion?.letter.lowercased(), version: submittedVersion, assisted: assisted, level: settings.assistLevel)
+                merge(response)
             } catch {
-                await MainActor.run {
-                    self.isSubmitting = false
-                    self.position = before
-                    self.turn = before.sideToMove
-                    self.isCheck = before.isInCheck
-                    self.legalMoves = before.legalMoves()
-                    self.refreshInteraction()
-                    self.presentToast(error.localizedDescription, style: .error)
-                    Feedback.shared.play(.error)
+                guard !closed, round == submittedRound else { return }
+                let snapshot = try? await api.state(info)
+                if let snapshot { merge(snapshot) }
+                guard !closed, round == submittedRound else { return }
+                // The opponent may already have replied. Check the submitted ply, not just lastMove.
+                if moveHistory.indices.contains(ply) {
+                    let entry = moveHistory[ply]
+                    if entry.san == before.san(for: actual) ||
+                        (entry.from == actual.from.name && entry.to == actual.to.name && actual.promotion == nil) { return }
                 }
-                await self.poll()
+                let uncertain = snapshot == nil && version == submittedVersion
+                presentToast(uncertain ? L10n.t("online.moveUnconfirmed") : error.localizedDescription, style: .error)
+                Feedback.shared.play(.error)
             }
         }
     }
@@ -432,46 +563,41 @@ final class OnlineSession: ObservableObject {
 
     func requestHint() {
         guard canMove, settings.hintsEnabled else { return }
+        let requestedVersion = version, board = position
         Task { [weak self] in
-            guard let self else { return }
+            guard let self, !closed else { return }
             do {
-                let response = try await self.api.hint(self.info, version: self.version)
-                await MainActor.run {
-                    if let hint = response.hint, response.suggestedHint == nil { self.hintText = hint }
-                    self.merge(response)
-                    if let h = response.hintsRemaining { self.presentToast(L10n.t("game.hint.left", h)) }
-                }
+                let response = try await api.hint(info, version: requestedVersion)
+                guard merge(response) else { return }
+                if let h = response.hintsRemaining { presentToast(L10n.t("game.hint.left", h)) }
             } catch {
-                // Fall back to the on-device engine.
-                let position = await MainActor.run { self.position }
-                let result = await self.engine.analyze(position, depth: 5, time: 1.0)
-                await MainActor.run {
-                    guard let best = result.bestMove, self.position == position else { return }
-                    self.interaction.hintMove = best
-                    self.hintText = L10n.t("game.hint.try", position.san(for: best))
-                }
+                guard version == requestedVersion, canMove else { return }
+                let result = await engine.analyze(board, depth: 5, time: 1.0)
+                guard let best = result.bestMove, version == requestedVersion, canMove else { return }
+                interaction.hintMove = best
+                hintText = L10n.t("game.hint.try", board.san(for: best))
             }
         }
     }
 
     func playForMe() {
         guard canMove else { return }
-        let position = self.position
+        let board = position, requestedRound = round, requestedVersion = version
         isSubmitting = true
         Task { [weak self] in
             guard let self else { return }
-            let move = await self.engine.chooseMove(for: position, level: self.settings.assistLevel)
-            await MainActor.run {
-                self.isSubmitting = false
-                guard let move, self.position == position else { return }
-                self.submit(move, assisted: true)
-            }
+            let move = await engine.chooseMove(for: board, level: settings.assistLevel)
+            guard round == requestedRound else { return }
+            isSubmitting = false
+            guard let move, version == requestedVersion else { refreshInteraction(); return }
+            submit(move, assisted: true)
         }
     }
 
     func answerQuiz(_ option: OnlineQuizOption) {
         guard let quiz else { return }
-        answeredQuizVersion = version
+        let quizVersion = version
+        answeredQuizVersion = quizVersion
         if option.square.lowercased() == quiz.answerSquare?.lowercased() {
             quizFeedback = L10n.t("puzzle.correct")
             Feedback.shared.play(.puzzleSolved)
@@ -481,26 +607,24 @@ final class OnlineSession: ObservableObject {
         }
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_500_000_000)
-            await MainActor.run { self?.quizFeedback = nil }
+            if self?.answeredQuizVersion == quizVersion { self?.quizFeedback = nil }
         }
     }
 
     var quizAnswered: Bool { answeredQuizVersion == version }
 
     private func perform(_ work: @escaping () async throws -> OnlineResponse, success: String? = nil) {
+        let requestedVersion = version, requestedRound = round
         Task { [weak self] in
-            guard let self else { return }
+            guard let self, !closed, !unavailable, !isSpectator, version == requestedVersion else { return }
             do {
                 let response = try await work()
-                await MainActor.run {
-                    self.merge(response)
-                    if let success { self.presentToast(success, style: .success) }
-                }
+                guard merge(response) else { return }
+                if let success { presentToast(success, style: .success) }
             } catch {
-                await MainActor.run {
-                    self.presentToast(error.localizedDescription, style: .error)
-                    Feedback.shared.play(.error)
-                }
+                guard !closed, round == requestedRound else { return }
+                presentToast(error.localizedDescription, style: .error)
+                Feedback.shared.play(.error)
             }
         }
     }
@@ -511,15 +635,15 @@ final class OnlineSession: ObservableObject {
     func offerUndo() { perform({ try await self.api.offerUndo(self.info, version: self.version) }, success: L10n.t("game.undo.request")) }
     func respondUndo(accept: Bool) { perform { try await self.api.respondUndo(self.info, accept: accept, version: self.version) } }
     func rematch() {
-        recordedOutcome = false
-        review = nil
-        archivedRecordID = UUID()
-        startedAt = Date()
-        showGameOver = false
+        guard isFinished else { return }
         perform { try await self.api.rematch(self.info, version: self.version) }
     }
+    var canNudge: Bool {
+        !isSpectator && !isFinished && !isSubmitting && turn != myColor && nudgeCooldown == 0 && nudgeRemaining > 0
+    }
+
     func nudge() {
-        guard nudgeCooldown == 0 else { return }
+        guard canNudge else { return }
         perform({ try await self.api.nudge(self.info) }, success: L10n.t("game.nudge.sent"))
     }
 
@@ -551,10 +675,16 @@ final class OnlineSession: ObservableObject {
         }
     }
 
+    /// A new lobby session has already installed its current room and push registration.
+    func replaced() {
+        closed = true
+        pauseUpdates()
+    }
+
     func leave() {
-        pollTask?.cancel()
-        pollTask = nil
-        Self.save(nil)
+        replaced()
+        PushManager.shared.detach(session: info)
+        if Self.loadSaved() == info { Self.save(nil) }
     }
 
     func pauseUpdates() { pollTask?.cancel(); pollTask = nil }

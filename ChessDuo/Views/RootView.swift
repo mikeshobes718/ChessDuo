@@ -9,6 +9,7 @@ struct RootView: View {
     @State private var showOnboarding = false
     @State private var onlineLobbyPresented = false
     @State private var lobbyPrefillCode: String?
+    @State private var lobbyID = UUID()
     @State private var debugSignIn = false
 
     var body: some View {
@@ -29,24 +30,30 @@ struct RootView: View {
                 }
             }
         }
-        .fullScreenCover(item: $activeLocal) { session in
+        .fullScreenCover(item: $activeLocal, onDismiss: openPendingRoom) { session in
             LocalGameView(session: session) { activeLocal = nil }
                 .environmentObject(settings)
         }
         .fullScreenCover(isPresented: $onlineLobbyPresented) {
             // One cover hosts the whole online flow: the lobby, then the game once a session exists.
             Group {
-                if let session = activeOnline {
+                if let session = activeOnline, lobbyPrefillCode == nil {
                     OnlineGameView(session: session) {
                         activeOnline = nil
                         onlineLobbyPresented = false
                     }
+                    .id(session.id)
                 } else {
                     OnlineLobbyView(prefillCode: lobbyPrefillCode) { session in
+                        activeOnline?.replaced()
+                        lobbyPrefillCode = nil
                         withAnimation { activeOnline = session }
                     } onClose: {
-                        onlineLobbyPresented = false
+                        lobbyPrefillCode = nil
+                        if let activeOnline { activeOnline.resumeUpdates() }
+                        else { onlineLobbyPresented = false }
                     }
+                    .id(lobbyID)
                 }
             }
             .environmentObject(settings)
@@ -54,7 +61,7 @@ struct RootView: View {
         .sheet(isPresented: $debugSignIn) {
             SignInSheet().environmentObject(AccountStore.shared).environmentObject(settings)
         }
-        .sheet(isPresented: $showOnboarding) {
+        .sheet(isPresented: $showOnboarding, onDismiss: openPendingRoom) {
             OnboardingView { showOnboarding = false }
                 .interactiveDismissDisabled()
         }
@@ -114,29 +121,48 @@ struct RootView: View {
             #endif
             if !settings.hasOnboarded { showOnboarding = true }
             // Restore an in-progress online game.
-            if let saved = OnlineSession.loadSaved(), activeOnline == nil {
+            if let saved = OnlineSession.loadSaved(), activeOnline == nil, lobbyPrefillCode == nil {
                 activeOnline = OnlineSession(info: saved, initial: nil)
                 onlineLobbyPresented = true
             }
         }
-        .onChange(of: router.pendingRoomCode) { _, code in
-            guard let code else { return }
-            router.pendingRoomCode = nil
-            activeLocal = nil
-            if let online = activeOnline, online.roomCode == code { return }
-            activeOnline?.leave()
-            activeOnline = nil
-            lobbyPrefillCode = code
-            onlineLobbyPresented = true
+        .onChange(of: router.pendingRoomCode, initial: true) { _, code in
+            guard code != nil else { return }
+            if let local = activeLocal {
+                local.leave()
+                activeLocal = nil
+            } else {
+                openPendingRoom()
+            }
         }
         .onChange(of: router.openOnlineFromNotification) { _, flag in
             guard flag else { return }
             router.openOnlineFromNotification = false
-            if activeOnline == nil, let saved = OnlineSession.loadSaved() {
+            if activeOnline == nil, activeLocal == nil, lobbyPrefillCode == nil, let saved = OnlineSession.loadSaved() {
                 activeOnline = OnlineSession(info: saved, initial: nil)
                 onlineLobbyPresented = true
             }
         }
+    }
+
+    private func openPendingRoom() {
+        guard !showOnboarding, let code = router.pendingRoomCode else { return }
+        router.pendingRoomCode = nil
+        lobbyPrefillCode = nil
+        let seat = OnlineSession.seat(for: code)
+        if let online = activeOnline, online.roomCode == code, !online.isSpectator || seat == nil {
+            online.resumeUpdates()
+            online.refreshNow()
+        } else if let saved = seat ?? OnlineSession.loadSaved().flatMap({ $0.roomCode == code ? $0 : nil }) {
+            activeOnline?.leave()
+            activeOnline = OnlineSession(info: saved, initial: nil)
+        } else {
+            // Preview an invite without discarding the current board or its credential.
+            activeOnline?.pauseUpdates()
+            lobbyID = UUID()
+            lobbyPrefillCode = code
+        }
+        onlineLobbyPresented = true
     }
 }
 
