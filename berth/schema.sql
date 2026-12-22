@@ -21,3 +21,6 @@ alter table profiles
   add constraint profiles_owner_one unique (owner_id);;
 
 create index if not exists game_records_owner_updated on game_records (owner_id, updated_at asc);;
+
+-- games.creator_color text null: 'white' | 'black' | 'random', sent by apps from 2.3 on (2026-12-22).
+-- Null means an older app, which cannot follow a color swap, so its creator always plays White.

@@ -147,6 +147,8 @@ type Game = {
   white_hints_used?: number;
   black_hints_used?: number;
   hints_day?: string;
+  /** Color the creator asked for. Null for apps before 2.3, which can only play White. */
+  creator_color?: string | null;
   version: number;
 };
 
@@ -1535,12 +1537,18 @@ async function create(body: Record<string, unknown>) {
         move_count: 0,
         move_history: [],
         review: null,
+        creator_color: creatorColorPreference(body.colorPreference),
       });
       return { ...publicGame(game, "white", lang), playerToken: token };
     } catch (error) {
       if (!(error instanceof HttpError) || error.status !== 409 || attempt === 4) throw error;
     }
   }
+}
+
+function creatorColorPreference(value: unknown): string | null {
+  const wanted = String(value ?? "").trim().toLowerCase();
+  return ["white", "black", "random"].includes(wanted) ? wanted : null;
 }
 
 async function join(body: Record<string, unknown>) {
@@ -1551,8 +1559,10 @@ async function join(body: Record<string, unknown>) {
   const lang = normalizeLanguage(body.language);
   const joiner = name(body.name);
   const joinerHash = await hashToken(token);
-  // Randomize colors so the room creator is not always White.
-  const joinerIsWhite = Math.random() < 0.5;
+  // Apps before 2.3 never re-read their color after the join, so a swapped creator left both phones
+  // playing White. Only swap when the creator's app asked for a color and will follow the answer.
+  const joinerIsWhite = game.creator_color === "black"
+    || (game.creator_color === "random" && Math.random() < 0.5);
   // IMPORTANT: keep token hashes aligned with the correct seats.
   const whiteHash = joinerIsWhite ? joinerHash : game.white_token_hash;
   const blackHash = joinerIsWhite ? game.white_token_hash : joinerHash;
@@ -1572,7 +1582,7 @@ async function join(body: Record<string, unknown>) {
     suggested_hint: null,
   });
   const creatorColor = joinerIsWhite ? "black" : "white";
-  schedulePush(pushToColor(updated, creatorColor, "joined", uiCopy[lang].pushJoined(blackName, game.room_code)));
+  schedulePush(pushToColor(updated, creatorColor, "joined", uiCopy[lang].pushJoined(joiner, game.room_code)));
   return {
     ...publicGame(updated, joinerIsWhite ? "white" : "black", lang),
     playerToken: token,

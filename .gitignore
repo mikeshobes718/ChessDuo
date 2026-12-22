@@ -36,3 +36,4 @@ ChessDuo/Assets.xcassets/**/*.imageset/.DS_Store
 .build_pid
 docs/screenshots/
 supabase/.temp/
+.codex-brief/
