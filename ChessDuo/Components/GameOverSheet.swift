@@ -15,6 +15,7 @@ struct GameOverSheet: View {
     var onShare: () -> Void
     var onClose: () -> Void
     @Environment(\.colorScheme) private var scheme
+    private static let placeholder = PlayerReviewSummary(accuracy: 0, unaidedAccuracy: 0, best: 0, good: 0, inaccuracies: 0, mistakes: 0, blunders: 0, assisted: 0)
 
     private var headline: String {
         if let me {
@@ -43,18 +44,25 @@ struct GameOverSheet: View {
             Text(GameRecord.describe(result: result, white: whiteName, black: blackName)).font(.subheadline).foregroundStyle(Duo.secondaryText(scheme)).multilineTextAlignment(.center)
             Text(L10n.t("over.moves", moveCount)).font(.caption).foregroundStyle(Duo.secondaryText(scheme))
 
-            if let review {
-                HStack(spacing: 12) {
-                    accuracyTile(name: whiteName, summary: review.white, color: .white)
-                    accuracyTile(name: blackName, summary: review.black, color: .black)
+            if moveCount > 0 {
+                // The space for the result is there from the start. The buttons used to move down when
+                // the analysis finished, so a tap on Review could land on Rematch.
+                ZStack {
+                    HStack(spacing: 12) {
+                        accuracyTile(name: whiteName, summary: review?.white ?? Self.placeholder, color: .white)
+                        accuracyTile(name: blackName, summary: review?.black ?? Self.placeholder, color: .black)
+                    }
+                    .padding(.horizontal)
+                    .opacity(review == nil ? 0 : 1)
+                    .accessibilityHidden(review == nil)
+                    if review == nil && isReviewing {
+                        VStack(spacing: 6) {
+                            ProgressView(value: reviewProgress).tint(Duo.accent)
+                            Text(L10n.t("over.analyzing")).font(.caption).foregroundStyle(Duo.secondaryText(scheme))
+                        }
+                        .padding(.horizontal, 32)
+                    }
                 }
-                .padding(.horizontal)
-            } else if isReviewing {
-                VStack(spacing: 6) {
-                    ProgressView(value: reviewProgress).tint(Duo.accent)
-                    Text(L10n.t("over.analyzing")).font(.caption).foregroundStyle(Duo.secondaryText(scheme))
-                }
-                .padding(.horizontal, 32)
             }
 
             VStack(spacing: 10) {
@@ -248,5 +256,18 @@ struct EvalGraph: View {
                 onSelect(max(0, min(evals.count - 1, idx)))
             })
         }
+    }
+}
+
+/// Shown when Review is opened before the analysis is done.
+struct ReviewPending: View {
+    var progress: Double?
+    var body: some View {
+        VStack(spacing: 12) {
+            ProgressView(value: progress).tint(Duo.accent).frame(width: 220)
+            Text(L10n.t("over.analyzing")).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .duoBackground()
     }
 }

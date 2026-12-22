@@ -31,17 +31,20 @@ jobs:
       - run: deno test -A berth/tests/game_test.ts
 
   ui:
-    runs-on: macos-26
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: games
+            os: macos-26
             tests: testLanguageChangeKeepsGame testPassAndPlayCheckmateAndReview testComputerGameFullFlow
           - name: screens
+            os: macos-15
             tests: testHomeAndSetupScreens testPromotionSheet testPuzzlesLearnSettings test3DCameraReset
           - name: online-account
+            os: macos-15
             tests: testOnlineLobbyCreateAndLeave testSignedOutAccountSmoke testEmailAuthFlows
     name: ui (${{ matrix.name }})
     steps:
@@ -50,6 +53,8 @@ jobs:
       - name: Pick a simulator
         run: |
           set -euo pipefail
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
           xcodebuild -version
           ID=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys

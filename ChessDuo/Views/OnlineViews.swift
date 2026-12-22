@@ -269,6 +269,8 @@ struct OnlineGameView: View {
             .sheet(isPresented: $showReview) {
                 if let review = session.review {
                     ReviewView(record: GameRecord(mode: .online, whiteName: session.whiteName, blackName: session.blackName, startFEN: Position.startFEN, moves: session.localGame.history, result: session.localGame.result, startedAt: Date(), endedAt: Date(), timeControl: .none, humanColor: session.myColor, roomCode: session.roomCode), review: review)
+                } else {
+                    ReviewPending()
                 }
             }
             .sheet(isPresented: $showCoachHistory) { coachHistorySheet }

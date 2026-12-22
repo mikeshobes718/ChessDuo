@@ -19,7 +19,6 @@ struct LocalGameView: View {
 /// Game screen for pass & play and computer games.
 private struct LocalGameScreen: View {
     @ObservedObject var session: GameSession
-    @ObservedObject private var clock: ChessClock
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
@@ -34,10 +33,13 @@ private struct LocalGameScreen: View {
     @State private var shareItems: [Any]? = nil
     @State private var showSettings = false
     @State private var showEval = false
+    @State private var clockPaused = false
+
+    // Not observed on purpose: see ClockFace.
+    private var clock: ChessClock { session.clock }
 
     init(session: GameSession, onRematch: @escaping (GameSession) -> Void, onClose: @escaping () -> Void) {
         self.session = session
-        self.clock = session.clock
         self.onRematch = onRematch
         self.onClose = onClose
     }
@@ -71,7 +73,7 @@ private struct LocalGameScreen: View {
                         Button { session.flip() } label: { Label(L10n.t("game.flip"), systemImage: "arrow.up.arrow.down") }
                         Button { showEval.toggle(); if showEval { session.refreshEval() } } label: { Label(L10n.t("game.eval"), systemImage: "chart.bar.fill") }
                         if clock.isActive && !session.game.isFinished {
-                            Button { session.togglePause() } label: { Label(clock.isPaused ? L10n.t("game.resumeClock") : L10n.t("game.pause"), systemImage: clock.isPaused ? "play.fill" : "pause.fill") }
+                            Button { session.togglePause() } label: { Label(clockPaused ? L10n.t("game.resumeClock") : L10n.t("game.pause"), systemImage: clockPaused ? "play.fill" : "pause.fill") }
                         }
                         Divider()
                         Button { UIPasteboard.general.string = session.game.position.fen; session.presentToast(L10n.t("game.copied"), style: .success) } label: { Label(L10n.t("game.copyFEN"), systemImage: "doc.on.doc") }
@@ -112,6 +114,7 @@ private struct LocalGameScreen: View {
             }
             .sheet(isPresented: $showReview) {
                 if let review = session.review { ReviewView(record: session.makeRecord(), review: review) }
+                else { ReviewPending(progress: session.reviewProgress) }
             }
             .sheet(isPresented: Binding(get: { shareItems != nil }, set: { if !$0 { shareItems = nil } })) {
                 if let items = shareItems { ShareSheet(items: items) }
@@ -131,6 +134,7 @@ private struct LocalGameScreen: View {
             .onChange(of: settings.moveGuide) { _, _ in session.refreshInteraction() }
             .onChange(of: settings.localAutoFlip) { _, _ in session.refreshInteraction() }
             .onChange(of: session.game.history.count) { _, _ in if showEval { session.refreshEval() } }
+            .onReceive(session.clock.$isPaused) { clockPaused = $0 }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { session.pauseClock(); session.persist() }
             }
@@ -193,7 +197,7 @@ private struct LocalGameScreen: View {
         }
     }
 
-    private var isPaused: Bool { clock.isPaused && !session.game.isFinished }
+    private var isPaused: Bool { clockPaused && !session.game.isFinished }
 
     private var board: some View {
         ChessBoardContainer(position: session.displayedPosition, interaction: session.interaction, use3D: session.use3D, onTap: { session.tap($0) }, onDrop: { session.drop(from: $0, to: $1) })
@@ -213,8 +217,7 @@ private struct LocalGameScreen: View {
             color: color,
             captured: color == .white ? captured.byWhite : captured.byBlack,
             materialDiff: diff,
-            clock: clock.isActive ? clock.remaining(color) : nil,
-            clockRunning: clock.running == color && !clock.isPaused,
+            clock: clock.isActive ? clock : nil,
             isTurn: session.sideToMove == color && !session.game.isFinished,
             isThinking: session.isEngineThinking && session.sideToMove == color,
             subtitle: session.engineLevel != nil && session.humanColor != color ? L10n.t("computer.elo", session.engineLevel!.approxElo) : nil

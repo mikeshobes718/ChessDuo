@@ -47,6 +47,7 @@ struct Board3DView: UIViewRepresentable {
         coordinator.lastResetToken = resetToken
         coordinator.setOrientation(interaction.orientation, animated: false)
         coordinator.setElevation(cameraPreset.elevation, animated: false)
+        coordinator.lastPreset = cameraPreset
         coordinator.sync(position: position, animated: false)
         coordinator.applyHighlights(interaction)
         return view
@@ -83,6 +84,8 @@ struct Board3DView: UIViewRepresentable {
         private let cameraOrbit = SCNNode()        // yaw
         private let cameraPitch = SCNNode()        // elevation
         private let cameraNode = SCNNode()
+        private let whiteLabels = SCNNode()
+        private let blackLabels = SCNNode()
         private var squareNodes: [SCNNode] = []
         private var squareMaterials: [SCNMaterial] = []
         private var pieceNodes: [Int: SCNNode] = [:]   // square index -> node
@@ -141,8 +144,10 @@ struct Board3DView: UIViewRepresentable {
                 }
             }
 
-            // Coordinates on the frame,
-            // on both sides, each facing its own player.
+            // Coordinates on the frame: one set per player, only the one facing the viewer is shown.
+            blackLabels.isHidden = true
+            boardRoot.addChildNode(whiteLabels)
+            boardRoot.addChildNode(blackLabels)
             for (i, file) in "ABCDEFGH".enumerated() {
                 addLabel(String(file), at: SCNVector3(Float(i) - 3.5, 0.02, 4.35))
                 addLabel("\(i + 1)", at: SCNVector3(-4.35, 0.02, 3.5 - Float(i)))
@@ -208,7 +213,7 @@ struct Board3DView: UIViewRepresentable {
             node.pivot = SCNMatrix4MakeTranslation((maxB.x - minB.x) / 2 + minB.x, (maxB.y - minB.y) / 2 + minB.y, 0)
             node.position = pos
             node.eulerAngles = SCNVector3(-Float.pi / 2, 0, facingBlack ? Float.pi : 0)
-            boardRoot.addChildNode(node)
+            (facingBlack ? blackLabels : whiteLabels).addChildNode(node)
         }
 
         func updateColors(light: UIColor, dark: UIColor, frame: UIColor) {
@@ -259,6 +264,8 @@ struct Board3DView: UIViewRepresentable {
         func setOrientation(_ color: PieceColor, animated: Bool) {
             guard color != orientation else { return }
             orientation = color
+            whiteLabels.isHidden = color == .black
+            blackLabels.isHidden = color == .white
             yaw = color == .white ? 0 : Double.pi
             updateCamera(animated: animated)
             reportCameraMoved()
@@ -497,7 +504,7 @@ struct Board3DView: UIViewRepresentable {
         // MARK: Highlights
 
         func applyHighlights(_ interaction: BoardInteraction) {
-            // The clock refreshes this view several times a second; only rebuild when something changed.
+            // The screen redraws for many reasons; only rebuild when something here changed.
             guard interaction != lastInteraction else { return }
             lastInteraction = interaction
             highlightNodes.forEach { $0.removeFromParentNode() }

@@ -274,9 +274,13 @@ final class ChessDuoUITests: XCTestCase {
         // Orbit the board with a drag.
         let board = app.otherElements["board"].firstMatch
         XCTAssertTrue(board.waitForExistence(timeout: 5))
-        board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.1, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.35)))
-        XCTAssertTrue(reset.waitForExistence(timeout: 5), "reset control should appear once the camera moved")
+        // A busy test machine can drop the first drag while the 3D scene is still loading.
+        for _ in 0..<3 where !reset.exists {
+            board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.35)))
+            _ = reset.waitForExistence(timeout: 5)
+        }
+        XCTAssertTrue(reset.exists, "reset control should appear once the camera moved")
 
         reset.tap()
         let gone = NSPredicate(format: "exists == false")

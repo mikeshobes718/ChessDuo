@@ -76,8 +76,7 @@ struct PlayerBar: View {
     let color: PieceColor
     let captured: [PieceKind]
     let materialDiff: Int
-    var clock: TimeInterval? = nil
-    var clockRunning = false
+    var clock: ChessClock? = nil
     var isTurn = false
     var isThinking = false
     var subtitle: String? = nil
@@ -113,18 +112,30 @@ struct PlayerBar: View {
                 .frame(height: 16)
             }
             Spacer()
-            if let clock {
-                Text(ChessClock.format(clock))
-                    .font(.system(size: 20, weight: .semibold, design: .rounded).monospacedDigit())
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(clockRunning ? (clock < 20 ? Duo.danger : Duo.accent) : (scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .foregroundStyle(clockRunning ? .white : .primary)
-                    .animation(.easeInOut(duration: 0.2), value: clockRunning)
-            }
+            if let clock { ClockFace(clock: clock, color: color) }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(Duo.card(scheme), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(isTurn ? Duo.accent.opacity(0.6) : Duo.cardStroke(scheme), lineWidth: 1))
+    }
+}
+
+/// The only view that follows the clock. It changes ten times a second, and redrawing the whole
+/// game screen that often made its menu hard to tap.
+private struct ClockFace: View {
+    @ObservedObject var clock: ChessClock
+    let color: PieceColor
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let left = clock.remaining(color)
+        let running = clock.running == color && !clock.isPaused
+        Text(ChessClock.format(left))
+            .font(.system(size: 20, weight: .semibold, design: .rounded).monospacedDigit())
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(running ? (left < 20 ? Duo.danger : Duo.accent) : (scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .foregroundStyle(running ? .white : .primary)
+            .animation(.easeInOut(duration: 0.2), value: running)
     }
 }
 
