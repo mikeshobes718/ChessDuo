@@ -540,7 +540,7 @@ final class GameSession: ObservableObject {
         // One game counts once, even if the last move is taken back and the game ends again.
         if !outcomeRecorded {
             outcomeRecorded = true
-            store.recordOutcome(result, me: humanColor, mode: isComputerGame ? .computer : .local, level: engineLevel)
+            store.recordOutcome(result, me: humanColor, mode: isComputerGame ? .computer : .local, level: engineLevel, eventID: "local:\(recordID)")
             if let human = humanColor {
                 Feedback.shared.play(result.winner == human ? .win : (result.winner == nil ? .draw : .lose))
             } else {

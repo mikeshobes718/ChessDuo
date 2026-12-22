@@ -517,7 +517,13 @@ enum L10n {
         "board.canMoveHere": "can move here",
         // 2.3 online
         "online.moveUnconfirmed": "Couldn’t confirm your move. Check the board after reconnecting.",
-        "online.invalidSeat": "This seat is no longer valid. Check the room code and try joining again."
+        "online.invalidSeat": "This seat is no longer valid. Check the room code and try joining again.",
+
+        // 2.3 account
+        "account.signOutEverywhere.failed": "Couldn’t confirm sign-out everywhere",
+        "account.signOutEverywhere.warning": "Other devices may still be signed in. Check your connection and try again, or sign out only on this phone.",
+        "account.signOutEverywhere.retry": "Retry",
+        "account.signOut.localOnly": "Sign out only on this phone",
     ]
 
     static let pt: [String: String] = [
@@ -984,7 +990,13 @@ enum L10n {
         "board.canMoveHere": "pode mover para cá",
         // 2.3 online
         "online.moveUnconfirmed": "Não foi possível confirmar sua jogada. Confira o tabuleiro quando a conexão voltar.",
-        "online.invalidSeat": "Sua vaga não é mais válida. Confira o código da sala e tente entrar de novo."
+        "online.invalidSeat": "Sua vaga não é mais válida. Confira o código da sala e tente entrar de novo.",
+
+        // 2.3 account
+        "account.signOutEverywhere.failed": "Não foi possível confirmar a saída em todos os aparelhos",
+        "account.signOutEverywhere.warning": "Sua conta pode continuar conectada em outros aparelhos. Verifique a conexão e tente de novo ou saia só neste celular.",
+        "account.signOutEverywhere.retry": "Tentar de novo",
+        "account.signOut.localOnly": "Sair só neste celular",
     ]
 
     static let es: [String: String] = [
@@ -1451,7 +1463,13 @@ enum L10n {
         "board.canMoveHere": "puede mover aquí",
         // 2.3 online
         "online.moveUnconfirmed": "No se pudo confirmar tu jugada. Revisa el tablero cuando vuelva la conexión.",
-        "online.invalidSeat": "Tu plaza ya no es válida. Comprueba el código de la sala e intenta unirte de nuevo."
+        "online.invalidSeat": "Tu plaza ya no es válida. Comprueba el código de la sala e intenta unirte de nuevo.",
+
+        // 2.3 account
+        "account.signOutEverywhere.failed": "No se pudo confirmar el cierre de sesión en todos los dispositivos",
+        "account.signOutEverywhere.warning": "La sesión podría seguir abierta en otros dispositivos. Comprueba la conexión y vuelve a intentarlo o cierra sesión solo en este teléfono.",
+        "account.signOutEverywhere.retry": "Reintentar",
+        "account.signOut.localOnly": "Cerrar sesión solo en este teléfono",
     ]
 
     static func pieceName(_ kind: PieceKind) -> String {
