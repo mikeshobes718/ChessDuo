@@ -46,6 +46,8 @@ final class AppRouter: ObservableObject {
     static let shared = AppRouter()
     @Published var pendingRoomCode: String?
     @Published var openOnlineFromNotification = false
+    /// Goes up when the saved online seat no longer belongs to whoever is signed in.
+    @Published var seatRemoved = 0
 
     func handle(url: URL) {
         let scheme = url.scheme?.lowercased()

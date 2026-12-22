@@ -138,6 +138,12 @@ struct RootView: View {
                 openPendingRoom()
             }
         }
+        .onChange(of: router.seatRemoved) {
+            guard let online = activeOnline else { return }
+            online.leave()
+            activeOnline = nil
+            onlineLobbyPresented = false
+        }
         .onChange(of: router.openOnlineFromNotification) { _, flag in
             guard flag else { return }
             router.openOnlineFromNotification = false
